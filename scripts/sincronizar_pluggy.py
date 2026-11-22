@@ -22,6 +22,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cotacoes_mercado  # noqa: E402
+
 import gerar_painel  # noqa: E402
 import importar_extrato  # noqa: E402
 import indices_bcb  # noqa: E402
@@ -161,7 +163,8 @@ def lancamento_xp(t):
         return "Compra Tesouro Direto", "compra"
     if d.startswith("COMPRA "):
         return "Compra " + d.split("|")[0][7:].strip().title().replace("Xp", "XP"), "compra"
-    if "conta digital" in d.lower() or "RETIRADA" in d:
+    # o dinheiro vindo da conta digital chega ora como "Transferência recebida", ora como "RECEBIMENTO DE TED"
+    if "conta digital" in d.lower() or "RETIRADA" in d or "RECEBIMENTO DE TED" in d:
         return ("Transferência recebida da conta digital" if v > 0 else "Transferência enviada para a conta digital"), "transferencia"
     return d.strip(), "outro"
 
@@ -220,7 +223,8 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
         for t in sorted(invest, key=lambda t: t["date"]):
             d, v = dia(t["date"]).isoformat(), round(t["amount"], 2)
             desc, tipo = lancamento_xp(t)
-            lanc.append(antes.get((d, v)) or {"data": d, "descricao": desc, "valor": v, "tipo": tipo})
+            velho = antes.get((d, v))
+            lanc.append(velho if velho and velho["tipo"] != "outro" else {"data": d, "descricao": desc, "valor": v, "tipo": tipo})
         xp["lancamentos_recentes"] = lanc
 
     # evolução mensal: guarda o patrimônio do fim de cada mês e, a partir do mês seguinte
@@ -374,6 +378,11 @@ def main():
         print(f"CDI até {max(ind['cdi'])} · IPCA até {max(ind['ipca'])} (Banco Central)")
     except Exception as e:  # sem o Banco Central o painel usa os índices da última vez
         print(f"Atenção: não deu para atualizar CDI/IPCA ({e})")
+    try:
+        m = cotacoes_mercado.atualizar()
+        print(f"Bitcoin R$ {m['bitcoin'][-1][1]:,.2f} em {m['bitcoin'][-1][0]} (CoinGecko)")
+    except Exception as e:  # sem a cotação, a cripto fica com o último valor salvo
+        print(f"Atenção: não deu para atualizar a cotação do bitcoin ({e})")
     try:
         radar_b3.main([])
     except Exception as e:  # idem para o Radar B3

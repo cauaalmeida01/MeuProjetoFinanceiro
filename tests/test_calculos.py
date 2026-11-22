@@ -118,8 +118,31 @@ def test_caixa_refaz_o_saldo_do_inter_pelo_extrato():
     assert r["fora"] == [{"produto": "Tesouro Prefixado 2029", "aplicado": 300.0}]
 
 
+def test_cotacao_manual_entra_no_que_o_open_finance_nao_cota():
+    tx = [["2026-11-17", "Criptomoedas", "Investimentos", "aporte", 200.0, "Compra", "Inter", "Criptomoedas (Inter)", ""]]
+    gp.PLUGGY.write_text(json.dumps({"saldos": {}}), encoding="utf-8")
+    manuais = {"Criptomoedas (Inter)": {"data": "2026-11-21", "aplicado": 198.0, "valor": 187.75},
+               "Tesouro Prefixado 2029": {"data": "2026-11-21", "valor": 240.0}}  # sem compra: não aparece
+    r = gp.carregar_caixa([], [], tx, manuais)
+    assert r["fora"] == [{"produto": "Criptomoedas (Inter)", "aplicado": 198.0, "valor": 187.75, "data": "2026-11-21"}]
+
+
 def test_tesouro_e_cripto_nao_entram_no_rendimento_do_inter():
     gp.INTER_INV.write_text(json.dumps({"total": 1000, "posicoes": [],
                                         "mensal": [{"mes": "2026-10", "valor": 1000}, {"mes": "2026-11", "valor": 1010}]}), encoding="utf-8")
     tx = [["2026-11-18", "Prot.1 Prefixado 2029", "Investimentos", "aporte", 239.02, "Debito Online Td", "Inter", "Tesouro Prefixado 2029", ""]]
     assert gp.carregar_inter_inv(tx)["mensal"][-1]["rendimento"] == 10
+
+
+def test_cripto_cotada_pelo_mercado_e_comparada_com_cdi_e_ibovespa():
+    manuais = {"Criptomoedas (Inter)": {"moeda": "bitcoin", "desde": "2026-11-17", "aplicado": 200.0, "preco_medio": 400000.0},
+               "Outra": {"data": "2026-11-21", "valor": 10.0}}
+    mercado = {"bitcoin": [["2026-11-16", 390000.0], ["2026-11-17", 400000.0], ["2026-11-19", 380000.0]],
+               "ibovespa": [["2026-11-17", 100.0], ["2026-11-18", 110.0]]}
+    cdi = {"2026-11-17": 1.0, "2026-11-18": 1.0, "2026-11-19": 1.0}
+    r = gp.cotar_pelo_mercado(manuais, mercado, cdi)
+    c = r["Criptomoedas (Inter)"]
+    assert (c["quantidade"], c["valor"], c["preco_mercado"], c["data"]) == (0.0005, 190.0, 380000.0, "2026-11-19")
+    # dia da compra vale o aplicado; dois dias depois o CDI rendeu 2 dias e o Ibovespa usa o último fechamento
+    assert c["comparativo"] == [["2026-11-17", 200.0, 200.0, 200.0], ["2026-11-19", 190.0, 204.02, 220.0]]
+    assert r["Outra"] == manuais["Outra"]  # sem "moeda", fica como você informou

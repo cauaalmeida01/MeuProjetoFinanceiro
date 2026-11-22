@@ -27,6 +27,7 @@ XP = RAIZ / "dados" / "xp.json"
 INTER_INV = RAIZ / "dados" / "inter_invest.json"
 PLUGGY = RAIZ / "dados" / "pluggy_investimentos.json"
 INDICES = RAIZ / "dados" / "indices.json"
+MERCADO = RAIZ / "dados" / "mercado.json"
 RADAR = RAIZ / "dados" / "radar_b3.json"
 BASE = RAIZ / "painel" / "base.html"
 SAIDA_JSON = RAIZ / "dados" / "transacoes.json"
@@ -217,12 +218,13 @@ def resumo_indices(ind):
             "cdi_ate": ultimo_cdi, "ipca_ate": ipca[-1][0]}
 
 
-def carregar_caixa(linhas, tipos, tx):
+def carregar_caixa(linhas, tipos, tx, manuais=None):
     """Dinheiro parado nas contas e o saldo da conta do Inter no fim de cada mês, refeito pelo extrato.
 
     O extrato do Inter vem completo desde a abertura da conta, então a soma de todos os lançamentos
     tem que dar o saldo que o banco informa: é a prova de que nada ficou de fora.
     "entre_contas" é o saldo, com sinal, das movimentações neutras do mês (Pix entre contas suas etc.).
+    "manuais" são cotações que você informa para o que o Open Finance não cota (ver carregar_cotacoes_manuais).
     """
     mov, entre = defaultdict(float), defaultdict(float)
     for l, tipo in zip(linhas, tipos, strict=True):
@@ -244,7 +246,51 @@ def carregar_caixa(linhas, tipos, tx):
     saldos = json.loads(PLUGGY.read_text(encoding="utf-8")).get("saldos", {}) if PLUGGY.exists() else {}
     return {"inter": saldos.get("inter"), "xp": saldos.get("xp"), "em": saldos.get("em"),
             "saldo_mes": saldo_mes, "entre_contas": {k: round(v, 2) for k, v in entre.items() if v},
-            "fora": [{"produto": k, "aplicado": round(v, 2)} for k, v in sorted(fora.items()) if round(v, 2) > 0]}
+            "fora": [{"produto": k, "aplicado": round(v, 2), **(manuais or {}).get(k, {})}
+                     for k, v in sorted(fora.items()) if round(v, 2) > 0]}
+
+
+def carregar_cotacoes_manuais():
+    """Valor atual que você informa de um investimento que o Open Finance não cota (ex.: cripto do Inter).
+
+    dados/regras_pessoais.json → "cotacoes_manuais": {"Criptomoedas (Inter)": {"data", "valor", e opcionais
+    "aplicado" (custo segundo o banco), "preco_medio", "preco_mercado"}}.
+    """
+    if not REGRAS_PESSOAIS.exists():
+        return {}
+    return json.loads(REGRAS_PESSOAIS.read_text(encoding="utf-8")).get("cotacoes_manuais", {})
+
+
+def cotar_pelo_mercado(manuais, mercado, cdi):
+    """Põe preço de hoje nas cotações manuais que dizem qual "moeda" são (ex.: "bitcoin").
+
+    A quantidade sai do custo e do preço médio que o banco mostrou ("aplicado" ÷ "preco_medio").
+    "comparativo" refaz, dia a dia desde a compra ("desde"), quanto o mesmo dinheiro valeria
+    no ativo, no CDI e no Ibovespa.
+    """
+    saida = {}
+    for prod, m in manuais.items():
+        serie = (mercado or {}).get(m.get("moeda") or "")
+        if not (serie and m.get("aplicado") and m.get("preco_medio") and m.get("desde")):
+            saida[prod] = m
+            continue
+        qtd = m["aplicado"] / m["preco_medio"]
+        data, preco = serie[-1]
+        ibov = (mercado or {}).get("ibovespa") or []
+        ibov0 = next((p for d, p in reversed(ibov) if d <= m["desde"]), None)
+        pontos, fator_cdi = [], 1.0
+        for d, p in (x for x in serie if x[0] >= m["desde"]):
+            fator_cdi = 1.0
+            for dc, taxa in sorted((cdi or {}).items()):
+                if m["desde"] <= dc < d:
+                    fator_cdi *= 1 + taxa / 100
+            ib = next((v for di, v in reversed(ibov) if di <= d), None)
+            pontos.append([d, round(qtd * p, 2), round(m["aplicado"] * fator_cdi, 2),
+                           round(m["aplicado"] * ib / ibov0, 2) if ib and ibov0 else None])
+        saida[prod] = {**m, "quantidade": round(qtd, 8), "preco_mercado": preco, "data": data,
+                       "valor": round(qtd * preco, 2), "fonte": "CoinGecko",
+                       "comparativo": pontos}
+    return saida
 
 
 def ultima_sincronizacao():
@@ -403,7 +449,9 @@ def main():
     conhecidas = base_dados.regras_conhecidas()
     for t in tx:
         t[8] = motivo(t[8], conhecidas)
-    caixa = carregar_caixa(linhas, tipos, tx)
+    mercado = json.loads(MERCADO.read_text(encoding="utf-8")) if MERCADO.exists() else None
+    manuais = cotar_pelo_mercado(carregar_cotacoes_manuais(), mercado, (carregar_indices() or {}).get("cdi"))
+    caixa = carregar_caixa(linhas, tipos, tx, manuais)
     tx = sorted(tx + carregar_ajustes(), key=lambda t: t[0])
 
     SAIDA_JSON.write_text(json.dumps(tx, ensure_ascii=False), encoding="utf-8")

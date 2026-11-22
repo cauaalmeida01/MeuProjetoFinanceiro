@@ -195,6 +195,7 @@ def test_nome_do_ativo(pos, nome):
     ("COMPRA TESOURO DIRETO CLIENTES", -135.2, ("Compra Tesouro Direto", "compra")),
     ("Transferência recebida da conta digital", 100, ("Transferência recebida da conta digital", "transferencia")),
     ("TED BCO 348 AGE 1 CTA 1 - RETIRADA EM C/C", -150, ("Transferência enviada para a conta digital", "transferencia")),
+    ("TED BCO 348 AGE 1  CTA 1  - RECEBIMENTO DE TED - SPB", 250, ("Transferência recebida da conta digital", "transferencia")),
     ("Algo Novo", 1, ("Algo Novo", "outro")),
 ])
 def test_lancamentos_da_xp(desc, valor, esperado):

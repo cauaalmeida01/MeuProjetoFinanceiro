@@ -37,7 +37,7 @@ const cats=[...new Set(tx.filter(t=>t.type==='saida'||t.cat==='Investimentos').m
 const isXP=t=>t.prod==='XP';
 const FORA=(CAIXA&&CAIXA.fora)||[];  // Tesouro Direto e cripto comprados pelo Inter: a Pluggy não lista a posição
 const isFora=t=>FORA.some(f=>f.produto===t.prod);
-const foraTotal=()=>FORA.reduce((x,f)=>x+f.aplicado,0);
+const foraTotal=()=>FORA.reduce((x,f)=>x+(f.valor??f.aplicado),0);
 const isDelivery=t=>/ifood|ifd\*|99 ?food/i.test(t.desc);
 
 /* ---------- estado ---------- */
@@ -105,7 +105,7 @@ function drawKpis(){
     <div class="kpi"><span class="eyebrow">Saídas</span><span class="val">${fmt(s.out)}</span><span class="sub">${delta(s.out,ps&&ps.out,false,p&&p.label)||periodLabel()}</span></div>
     <div class="kpi lead"><span class="eyebrow">Sobra do período</span><span class="val">${fmt(sobra)}</span><span class="sub">${s.in?(sobra>=0?'Você guardou '+pct(taxa)+' do que entrou':'Saiu '+pct(-taxa)+' a mais do que entrou'):'Sem entradas no filtro'}</span></div>
     <div class="kpi"><span class="eyebrow">Investido em ${S.year}</span><span class="val">${fmt(ano.inv)}</span><span class="sub">${fmt(invA.inter)} no Inter + ${fmt(invA.xp)} na XP${ano.res?' · resgatou '+fmt(ano.res):''}</span></div>
-    <div class="kpi"><span class="eyebrow">Patrimônio investido</span><span class="val">${fmt(invTotal())}</span><span class="sub">${INV?'Inter '+fmt(INV.total):''}${INV&&XP?' + ':''}${XP?'XP '+fmt(XP.patrimonio):''}${FORA.length?' + '+fmt(foraTotal())+' em Tesouro/cripto (custo)':''}</span></div>
+    <div class="kpi"><span class="eyebrow">Patrimônio investido</span><span class="val">${fmt(invTotal())}</span><span class="sub">${INV?'Inter '+fmt(INV.total):''}${INV&&XP?' + ':''}${XP?'XP '+fmt(XP.patrimonio):''}${FORA.length?' + '+fmt(foraTotal())+' em Tesouro/cripto':''}</span></div>
     ${caixaKpi()}`;
   drawConciliacao();
 }
@@ -206,6 +206,13 @@ function drawCharts(){
     charts.t=new Chart($('c-total'),{type:'line',data:{labels:ks.map(k=>mesAno(k+'-01')),datasets:[
       {label:'Patrimônio',data:ks.map(tot),borderColor:cinv,backgroundColor:alpha(cinv,.12),fill:true,tension:.3,pointRadius:2,borderWidth:2}
     ]},options:o6});
+  }
+  if(CRIPTO&&$('c-cripto')){
+    const cc=CRIPTO.comparativo,o8=baseOpts();o8.scales.x.ticks={maxRotation:0,autoSkip:true,maxTicksLimit:8};
+    o8.plugins.legend={display:true,labels:{boxWidth:10,usePointStyle:true}};o8.plugins.tooltip.callbacks.label=c=>` ${c.dataset.label}: ${fmt(c.parsed.y)}`;
+    const ln=(label,i,cor,dash)=>({label,data:cc.map(r=>r[i]),borderColor:cor,backgroundColor:cor,borderDash:dash,tension:.25,pointRadius:2,borderWidth:2,spanGaps:true});
+    charts.k=new Chart($('c-cripto'),{type:'line',data:{labels:cc.map(r=>dmY(r[0]).slice(0,5)),datasets:[
+      ln('Bitcoin',1,css(CLASSES['Cripto']||'--warn')),ln('CDI',2,cinv,[]),ln('Ibovespa',3,cmut,[4,3])]},options:o8});
   }
   if($('c-aloc')){
     const ks2=classes(),o7=baseOpts();delete o7.scales;
@@ -599,8 +606,11 @@ function ativos(){
     XP.posicoes.forEach(p=>L.push({nome:p.ativo,classe:cls(p.classe),onde:'XP',valor:p.valor,aplicado:p.aplicado,info:[p.sub,p.info].filter(Boolean).join(' · ')}));
     if(XP.saldo_conta>0)L.push({nome:'Saldo parado na conta da XP',classe:'Caixa na corretora',onde:'XP',valor:XP.saldo_conta,aplicado:null,info:'Ainda não aplicado em nenhum produto'});
   }
-  FORA.forEach(f=>L.push({nome:f.produto.replace(' (Inter)',''),classe:f.produto.startsWith('Tesouro')?'Tesouro Direto':'Cripto',onde:'Inter',valor:f.aplicado,aplicado:f.aplicado,custo:true,
-    info:'A preço de custo: o Open Finance ainda não informa a cotação'}));
+  FORA.forEach(f=>{const m=f.valor!=null,brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+    L.push({nome:f.produto.replace(' (Inter)',''),classe:f.produto.startsWith('Tesouro')?'Tesouro Direto':'Cripto',onde:'Inter',
+      valor:m?f.valor:f.aplicado,aplicado:f.aplicado,custo:!m,
+      info:m?[f.fonte?`${f.quantidade.toLocaleString('pt-BR',{maximumFractionDigits:8})} BTC · cotação ${f.fonte} de ${dmY(f.data)}`:'Cotação informada por você em '+dmY(f.data),f.preco_medio&&'preço médio '+brl(f.preco_medio),f.preco_mercado&&'hoje '+brl(f.preco_mercado)].filter(Boolean).join(' · ')
+        :'A preço de custo: o Open Finance ainda não informa a cotação'})});
   const tot=L.reduce((x,a)=>x+a.valor,0);
   L.forEach(a=>{a.peso=tot?a.valor/tot:0;a.ganho=a.custo||a.aplicado==null?null:a.valor-a.aplicado;a.pct=a.ganho==null||!a.aplicado?null:a.ganho/a.aplicado});
   return L;
@@ -609,8 +619,19 @@ function classes(){
   const g={};ativos().forEach(a=>{const c=(g[a.classe]??={nome:a.classe,valor:0,peso:0,cor:CLASSES[a.classe]||'--p9'});c.valor+=a.valor;c.peso+=a.peso});
   return Object.values(g).sort((a,b)=>b.valor-a.valor);
 }
+const CRIPTO=FORA.find(f=>f.comparativo&&f.comparativo.length);
+function drawCripto(){
+  if(!$('cripto-sec'))return;
+  $('cripto-sec').hidden=!CRIPTO;if(!CRIPTO)return;
+  const c=CRIPTO,ult=c.comparativo[c.comparativo.length-1],a=c.aplicado,p=v=>v==null?'—':`<span class="${cl(v-a)}">${sgn(v-a)}</span>`,q=v=>v==null?'':pctN((v/a-1)*100);
+  $('cripto-hint').textContent=`Desde ${dmY(c.desde)} · ${fmt(a)} aplicados`;
+  $('cripto-stats').innerHTML=[['Bitcoin (seu)',fmt(ult[1]),`${p(ult[1])} · ${q(ult[1])}`],['Se fosse no CDI',fmt(ult[2]),`${p(ult[2])} · ${q(ult[2])}`],
+    ['Se fosse no Ibovespa',ult[3]==null?'—':fmt(ult[3]),`${p(ult[3])} · ${q(ult[3])}`]]
+    .map(([l,v,s])=>`<div class="st"><span class="eyebrow">${l}</span><b>${v}</b><span>${s}</span></div>`).join('');
+}
 function drawCarteira(){
   if(!$('inv-hero'))return;
+  drawCripto();
   const L=ativos();
   if(!L.length){$('inv-hero').innerHTML='<p class="empty-msg">Nenhum investimento importado ainda.</p>';return}
   const tot=L.reduce((x,a)=>x+a.valor,0),comG=L.filter(a=>a.ganho!=null);
