@@ -257,3 +257,34 @@ def test_categoria_de_fora_e_recusada(tx_salvas):
     corpo = {"descricao": "Loja Y", "categoria": "Mercado"}
     assert tx_salvas("POST", "/api/categoria", corpo, {"Origin": "https://site-qualquer.com"})[0] == 403
     assert not s.gerar_painel.REGRAS_PESSOAIS.exists()
+
+
+TS = "meu-mac.tail1234.ts.net"
+
+
+def test_le_o_endereco_do_tailscale_do_env(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(f"PLUGGY_CLIENT_ID=x\nPAINEL_HOSTS = '{TS}, Outro-Mac.tail1234.ts.net , *.evil.com,'\n", encoding="utf-8")
+    assert s.hosts_extras(env) == {TS, "outro-mac.tail1234.ts.net"}
+    assert s.hosts_extras(tmp_path / "nao-existe") == set()
+
+
+def test_tailscale_abre_a_pagina_e_usa_os_botoes(api, monkeypatch):
+    monkeypatch.setattr(s, "HOSTS", {TS})
+    assert api("GET", "/", headers={"Host": TS})[0] == 200
+    status, _, h = api("GET", "/api/status", headers={"Host": TS, "Origin": f"https://{TS}"})
+    assert status == 200 and h["Access-Control-Allow-Origin"] == f"https://{TS}"
+    # o tailscale serve pode repassar com Host 127.0.0.1: a Origin da página no Tailscale também vale
+    assert api("GET", "/api/status", headers={"Origin": f"https://{TS}"})[0] == 200
+
+
+@pytest.mark.parametrize("cabecalho", [{"Host": TS, "Origin": f"http://{TS}"}, {"Host": "outro.tail1234.ts.net"},
+                                       {"Host": TS, "Origin": "https://site-qualquer.com"}])
+def test_tailscale_so_com_o_nome_configurado_e_https(api, monkeypatch, cabecalho):
+    monkeypatch.setattr(s, "HOSTS", {TS})
+    assert api("GET", "/api/status", headers=cabecalho)[0] == 403
+
+
+def test_pagina_com_dados_recusa_host_desconhecido(api):
+    # DNS rebinding: um site que aponta o próprio domínio para 127.0.0.1 não lê a página
+    assert api("GET", "/", headers={"Host": "malicioso.com:8765"})[0] == 403

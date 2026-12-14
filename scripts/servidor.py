@@ -3,7 +3,10 @@
 Uso:  python3 scripts/servidor.py          (abre http://127.0.0.1:8765)
       python3 scripts/servidor.py --porta 9000 --sem-navegador
 
-Só aceita conexões do próprio computador. Com ele rodando, o painel ganha:
+Só aceita conexões do próprio computador. Para abrir no celular pelo Tailscale, o `tailscale serve`
+repassa os pedidos para cá, e o endereço do Mac na rede Tailscale (ex.: meu-mac.tail1234.ts.net)
+vai na linha PAINEL_HOSTS do .env; só esses nomes, por HTTPS, são aceitos além do 127.0.0.1.
+Com ele rodando, o painel ganha:
 - "Adicionar ação" e "Remover" no Radar B3 (scripts/radar_b3.py);
 - "Analisar" em cada ação, que roda a skill /analisar-acao pelo Claude Code em segundo plano;
 - a lista de relatórios de dados/relatorios/, para ler no próprio painel;
@@ -37,10 +40,24 @@ PAINEL = RAIZ / "painel" / "index.html"
 RELATORIOS = RAIZ / "dados" / "relatorios"
 # páginas do próprio computador (este servidor, o Live Server do VS Code etc.) podem usar a API
 ORIGEM_LOCAL = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$")
+HOST_LOCAL = {"127.0.0.1", "localhost"}
+NOME_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 NOME_RELATORIO = re.compile(r"^ANALISE-[A-Z]{4}\d{1,2}-\d{4}-\d{2}-\d{2}\.md$")
 # o que o Claude pode fazer sozinho durante a análise: rodar o radar, buscar na web e salvar o relatório
 FERRAMENTAS = ["Bash(python3 scripts/radar_b3.py:*)", "WebSearch", "WebFetch"]
 
+def hosts_extras(env=RAIZ / ".env"):
+    """Nomes aceitos além do 127.0.0.1: PAINEL_HOSTS=meu-mac.tail1234.ts.net (separados por vírgula) no .env."""
+    if not env.exists():
+        return set()
+    for linha in env.read_text(encoding="utf-8").splitlines():
+        k, _, v = linha.partition("=")
+        if k.strip() == "PAINEL_HOSTS":
+            return {h.strip().lower() for h in v.strip().strip("'\"").split(",") if NOME_HOST.match(h.strip().lower())}
+    return set()
+
+
+HOSTS = hosts_extras()
 trava = threading.Lock()  # radar, sincronização e geração do painel mexem nos mesmos arquivos
 tarefas = {}  # "analise:PETR4" / "sincronizar" → {estado, inicio, fim, mensagem}
 
@@ -122,17 +139,25 @@ class Painel(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(dados)
 
+    @staticmethod
+    def origem_ok(origem):
+        return bool(ORIGEM_LOCAL.match(origem)) or origem in {f"https://{h}" for h in HOSTS}
+
     def cors(self):
         origem = self.headers.get("Origin")
-        if origem and ORIGEM_LOCAL.match(origem):
+        if origem and self.origem_ok(origem):
             self.send_header("Access-Control-Allow-Origin", origem)
             self.send_header("Vary", "Origin")
 
     def local(self):
-        """Pedido feito pelo próprio computador: Host local e, se vier de uma página, página local."""
+        """Pedido do próprio computador ou do Tailscale: Host conhecido e, se vier de uma página, página conhecida.
+
+        O Host barra sites que apontam o próprio domínio para 127.0.0.1 (DNS rebinding); a Origin barra
+        páginas de outros sites tentando usar os botões.
+        """
         origem = self.headers.get("Origin")
-        return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost") and \
-            (origem is None or bool(ORIGEM_LOCAL.match(origem)))
+        return self.headers.get("Host", "").split(":")[0].lower() in HOST_LOCAL | HOSTS and \
+            (origem is None or self.origem_ok(origem))
 
     def do_OPTIONS(self):
         if not self.local():
@@ -146,11 +171,11 @@ class Painel(BaseHTTPRequestHandler):
 
     def do_GET(self):
         caminho, _, consulta = self.path.partition("?")
+        if not self.local():  # a página tem seus dados: mesma checagem da API
+            return self.responder(403, {"erro": "origem não permitida"})
         if caminho in ("/", "/index.html"):
             pagina = PAINEL.read_text(encoding="utf-8").replace("</head>", "<script>window.SERVIDOR_LOCAL=true</script>\n</head>", 1)
             return self.responder(200, pagina.encode(), "text/html; charset=utf-8")
-        if caminho.startswith("/api/") and not self.local():
-            return self.responder(403, {"erro": "origem não permitida"})
         if caminho == "/api/status":
             return self.responder(200, {"ok": True, "tarefas": tarefas, "relatorios": relatorios()})
         if caminho == "/api/relatorio":
@@ -161,7 +186,7 @@ class Painel(BaseHTTPRequestHandler):
         self.responder(404, {"erro": "não encontrado"})
 
     def do_POST(self):
-        # só aceita pedidos de páginas do próprio computador (protege contra sites e DNS de terceiros)
+        # só aceita pedidos de páginas do próprio computador ou do Tailscale (protege contra sites e DNS de terceiros)
         if not self.local():
             return self.responder(403, {"erro": "origem não permitida"})
         try:
