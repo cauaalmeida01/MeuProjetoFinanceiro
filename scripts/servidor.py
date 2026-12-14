@@ -10,7 +10,8 @@ Com ele rodando, o painel ganha:
 - "Adicionar ação" e "Remover" no Radar B3 (scripts/radar_b3.py);
 - "Analisar" em cada ação, que roda a skill /analisar-acao pelo Claude Code em segundo plano;
 - a lista de relatórios de dados/relatorios/, para ler no próprio painel;
-- "Sincronizar agora" (scripts/sincronizar_pluggy.py).
+- "Sincronizar agora" (scripts/sincronizar_pluggy.py);
+- manifesto e ícone para "Adicionar à Tela de Início" abrir como app, em tela cheia (PWA).
 Pelo Live Server (ou outra página em 127.0.0.1/localhost) os botões também aparecem, desde que este
 servidor esteja rodando: o painel o procura na porta 8765. Aberto como arquivo, fica sem os botões.
 """
@@ -38,6 +39,21 @@ import sincronizar_pluggy  # noqa: E402
 RAIZ = Path(__file__).resolve().parent.parent
 PAINEL = RAIZ / "painel" / "index.html"
 RELATORIOS = RAIZ / "dados" / "relatorios"
+# o que faz o painel virar app na tela inicial (PWA): só entra na página servida aqui, não no artifact nem na demo
+PWA_HEAD = """<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icones/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Livro-Caixa">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+"""
+ARQUIVOS_PWA = {  # caminho pedido → (arquivo, tipo); lista fechada, nada além disso sai da pasta
+    "/manifest.webmanifest": (RAIZ / "painel" / "manifest.webmanifest", "application/manifest+json"),
+    "/apple-touch-icon.png": (RAIZ / "painel" / "icones" / "icone-180.png", "image/png"),
+    **{f"/icones/icone-{n}.png": (RAIZ / "painel" / "icones" / f"icone-{n}.png", "image/png") for n in (180, 192, 512)},
+}
 # páginas do próprio computador (este servidor, o Live Server do VS Code etc.) podem usar a API
 ORIGEM_LOCAL = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$")
 HOST_LOCAL = {"127.0.0.1", "localhost"}
@@ -174,8 +190,11 @@ class Painel(BaseHTTPRequestHandler):
         if not self.local():  # a página tem seus dados: mesma checagem da API
             return self.responder(403, {"erro": "origem não permitida"})
         if caminho in ("/", "/index.html"):
-            pagina = PAINEL.read_text(encoding="utf-8").replace("</head>", "<script>window.SERVIDOR_LOCAL=true</script>\n</head>", 1)
+            pagina = PAINEL.read_text(encoding="utf-8").replace("</head>", PWA_HEAD + "<script>window.SERVIDOR_LOCAL=true</script>\n</head>", 1)
             return self.responder(200, pagina.encode(), "text/html; charset=utf-8")
+        if caminho in ARQUIVOS_PWA:
+            arquivo, tipo = ARQUIVOS_PWA[caminho]
+            return self.responder(200, arquivo.read_bytes(), tipo) if arquivo.exists() else self.responder(404, {"erro": "não encontrado"})
         if caminho == "/api/status":
             return self.responder(200, {"ok": True, "tarefas": tarefas, "relatorios": relatorios()})
         if caminho == "/api/relatorio":

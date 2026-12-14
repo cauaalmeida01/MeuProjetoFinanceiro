@@ -28,7 +28,7 @@ def api():
         dados = corpo.encode() if isinstance(corpo, str) else json.dumps(corpo) if corpo is not None else None
         c.request(metodo, caminho, dados, {"Content-Type": "application/json", **(headers or {})})
         r = c.getresponse()
-        texto = r.read().decode()
+        texto = r.read().decode(errors="replace")  # os ícones são binários
         c.close()
         return r.status, texto, r.headers
 
@@ -288,3 +288,22 @@ def test_tailscale_so_com_o_nome_configurado_e_https(api, monkeypatch, cabecalho
 def test_pagina_com_dados_recusa_host_desconhecido(api):
     # DNS rebinding: um site que aponta o próprio domínio para 127.0.0.1 não lê a página
     assert api("GET", "/", headers={"Host": "malicioso.com:8765"})[0] == 403
+
+
+def test_pagina_vira_app_na_tela_inicial(api):
+    _, html, _ = api("GET", "/")
+    assert '<link rel="manifest" href="/manifest.webmanifest">' in html and "apple-touch-icon" in html
+    status, corpo, h = api("GET", "/manifest.webmanifest")
+    assert status == 200 and h["Content-Type"] == "application/manifest+json" and json.loads(corpo)["display"] == "standalone"
+    for caminho in ("/apple-touch-icon.png", "/icones/icone-180.png", "/icones/icone-512.png"):
+        status, _, h = api("GET", caminho)
+        assert (status, h["Content-Type"]) == (200, "image/png")
+
+
+@pytest.mark.parametrize("caminho", ["/icones/icone.svg", "/icones/../../.env", "/manifest.webmanifest/../index.html"])
+def test_so_os_arquivos_do_app_saem_da_pasta(api, caminho):
+    assert api("GET", caminho)[0] == 404
+
+
+def test_arquivos_do_app_tambem_exigem_host_conhecido(api):
+    assert api("GET", "/manifest.webmanifest", headers={"Host": "malicioso.com"})[0] == 403

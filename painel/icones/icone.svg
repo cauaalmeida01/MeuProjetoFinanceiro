@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- quadrado cheio: o iPhone arredonda os cantos sozinho -->
+  <rect width="512" height="512" fill="#0A0C0B"/>
+  <rect x="96" y="300" width="72" height="116" rx="14" fill="#4ADE8F" opacity="0.55"/>
+  <rect x="220" y="228" width="72" height="188" rx="14" fill="#4ADE8F" opacity="0.8"/>
+  <rect x="344" y="140" width="72" height="276" rx="14" fill="#4ADE8F"/>
+  <path d="M100 250 L232 168 L300 196 L412 96" fill="none" stroke="#F1F7F3" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="412" cy="96" r="22" fill="#F1F7F3"/>
+</svg>
