@@ -146,3 +146,13 @@ def test_cripto_cotada_pelo_mercado_e_comparada_com_cdi_e_ibovespa():
     # dia da compra vale o aplicado; dois dias depois o CDI rendeu 2 dias e o Ibovespa usa o último fechamento
     assert c["comparativo"] == [["2026-11-17", 200.0, 200.0, 200.0], ["2026-11-19", 190.0, 204.02, 220.0]]
     assert r["Outra"] == manuais["Outra"]  # sem "moeda", fica como você informou
+
+
+def test_tesouro_que_a_pluggy_passou_a_cotar_sai_do_custo_e_entra_no_fluxo_do_inter():
+    tx = [["2026-11-18", "Prot.1 Prefixado 2029", "Investimentos", "aporte", 239.02, "Debito Online Td", "Inter", "Tesouro Prefixado 2029", ""]]
+    gp.INTER_INV.write_text(json.dumps({"total": 1250, "posicoes": [{"produto": "Tesouro Prefixado 2029", "valor": 240}],
+                                        "mensal": [{"mes": "2026-10", "valor": 1000}, {"mes": "2026-11", "valor": 1250}]}), encoding="utf-8")
+    # o aporte no Tesouro explica o salto do patrimônio: não vira rendimento
+    assert gp.carregar_inter_inv(tx)["mensal"][-1]["rendimento"] == round(1250 - 1000 - 239.02, 2)
+    gp.PLUGGY.write_text(json.dumps({"saldos": {}}), encoding="utf-8")
+    assert gp.carregar_caixa([], [], tx, None, gp.produtos_cotados())["fora"] == []

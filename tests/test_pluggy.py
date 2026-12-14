@@ -209,6 +209,9 @@ class FalsaPluggy:
     def transacoes(self, conta):
         return self.movimentos[conta]
 
+    def operacoes(self, investimento):
+        return self.movimentos.get("op:" + investimento, [])
+
 
 CONTAS = [{"id": "digital", "balance": 0}, {"id": "invest", "balance": 4.83}]
 EU = ["ana exemplo"]
@@ -222,7 +225,7 @@ def base_xp(**kw):
     return {"atualizado_em": "2026-10-01", "lancamentos_recentes": [], "envios_inter_para_xp": [["2024-11-28", 400]], "retornos_xp_para_inter": [],
             "mensal": [{"data": "2026-10-21", "final": 500}],
             "posicoes": [{"classe": "Ações", "sub": "RV", "ativo": "PETR4", "valor": 1, "aplicado": 92.88, "info": "3 ações · PM R$ 30,96"},
-                         {"classe": "Ações", "sub": "RV", "ativo": "VENDIDA3", "valor": 1, "aplicado": 1, "info": "1 ação · PM R$ 1,00"}], **kw}
+                         {"classe": "Ações", "sub": "RV", "ativo": "VENDIDA3", "valor": 0, "aplicado": 1, "info": "1 ação · PM R$ 1,00"}], **kw}
 
 
 def acao(codigo="PETR4", qtd=3, valor=156.6):
@@ -243,6 +246,18 @@ def test_xp_atualiza_valor_e_mantem_preco_medio():
 
 def test_xp_remove_posicao_vendida():
     assert [p["ativo"] for p in rodar_xp()["posicoes"]] == ["PETR4"]
+
+
+def test_xp_aplicacao_que_some_sem_dinheiro_voltar_continua_com_o_ultimo_valor():
+    # a XP marcou o CDB como TOTAL_WITHDRAWAL, mas nenhum resgate caiu na conta
+    cdb = {"classe": "Renda Fixa", "sub": "Pós-fixado", "ativo": "CDB Banco XP out/2027", "valor": 1012.45, "aplicado": 1000, "visto_em": "2026-11-24"}
+    xp = rodar_xp(dados=base_xp(posicoes=[cdb]))
+    sumida = next(p for p in xp["posicoes"] if p["ativo"] == cdb["ativo"])
+    assert (sumida["valor"], sumida["sem_atualizacao"]) == (1012.45, "2026-11-24")
+    assert xp["patrimonio"] == round(156.6 + 1012.45 + 4.83, 2)
+    # com o resgate caindo na conta, ela sai da carteira
+    resgate = {"digital": [], "invest": [mov("RESGATE CDB BANCO XP", 1013.0, "2026-11-25T12:00:00.000Z")]}
+    assert [p["ativo"] for p in rodar_xp(movimentos=resgate, dados=base_xp(posicoes=[cdb]))["posicoes"]] == ["PETR4"]
 
 
 def test_xp_quantidade_mudou_preco_medio_fica_desconhecido():
@@ -518,3 +533,34 @@ def test_inter_sem_posicoes_nao_apaga_o_que_existe():
 def test_valor_grande_nao_perde_centavos():
     """O formato anterior cortava em 6 dígitos significativos: 12345.67 virava 12345.7."""
     assert s.para_linha(tx(valor=-12345.67))["valor"] == "-12345.67"
+
+
+def test_tesouro_do_inter_tem_classe_e_nome_do_extrato():
+    assert s.grupo_inter({"type": "FIXED_INCOME", "subtype": "TREASURY", "name": "Tesouro Prefixado 2029"}) == ("Tesouro Direto", "Tesouro Prefixado 2029")
+
+
+def test_etf_usa_o_codigo_e_entra_em_acoes():
+    etf = {"type": "ETF", "code": "SPXI11", "name": "ETF It Now S&P500 Trn Fundo De Indice", "quantity": 2}
+    assert s.nome_ativo(etf) == "SPXI11"
+    assert s.nova_posicao(etf) == {"classe": "Ações", "sub": "ETF", "info": "2 cotas"}
+
+
+def op(tipo, qtd, preco, quando):
+    return {"type": tipo, "quantity": qtd, "value": preco, "amount": round(qtd * preco, 2), "date": quando}
+
+
+def test_preco_medio_pelas_compras_da_pluggy():
+    compras = [op("BUY", 3, 14.59, "2026-11-18"), op("BUY", 5, 20.63, "2026-07-16"),
+               op("BUY", 1, 25.63, "2026-01-29"), op("BUY", 2, 22.86, "2026-01-22")]
+    assert s.preco_medio(compras, 11) == (218.27, 19.84)
+    # venda tira custo pelo preço médio do momento
+    assert s.preco_medio([op("BUY", 2, 10, "2026-01-01"), op("BUY", 2, 20, "2026-02-01"), op("SELL", 2, 30, "2026-03-01")], 2) == (30.0, 15.0)
+    # histórico incompleto (a Pluggy só tem 1 das 3 ações): não arrisca
+    assert s.preco_medio([op("BUY", 1, 31.79, "2025-12-01")], 3) is None
+
+
+def test_xp_usa_as_compras_da_pluggy_quando_a_quantidade_bate():
+    bbas = {**acao("BBAS3", 11, 156.2), "id": "b1"}
+    movs = {"digital": [], "invest": [], "op:b1": [op("BUY", 8, 20, "2026-07-16"), op("BUY", 3, 14.59, "2026-11-18")]}
+    p = next(x for x in rodar_xp(movimentos=movs, posicoes=[bbas], dados=base_xp())["posicoes"] if x["ativo"] == "BBAS3")
+    assert (p["aplicado"], p["info"]) == (203.77, "11 ações · PM R$ 18,52")

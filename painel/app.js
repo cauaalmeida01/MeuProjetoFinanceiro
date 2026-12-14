@@ -105,7 +105,7 @@ function drawKpis(){
     <div class="kpi"><span class="eyebrow">Saídas</span><span class="val">${fmt(s.out)}</span><span class="sub">${delta(s.out,ps&&ps.out,false,p&&p.label)||periodLabel()}</span></div>
     <div class="kpi lead"><span class="eyebrow">Sobra do período</span><span class="val">${fmt(sobra)}</span><span class="sub">${s.in?(sobra>=0?'Você guardou '+pct(taxa)+' do que entrou':'Saiu '+pct(-taxa)+' a mais do que entrou'):'Sem entradas no filtro'}</span></div>
     <div class="kpi"><span class="eyebrow">Investido em ${S.year}</span><span class="val">${fmt(ano.inv)}</span><span class="sub">${fmt(invA.inter)} no Inter + ${fmt(invA.xp)} na XP${ano.res?' · resgatou '+fmt(ano.res):''}</span></div>
-    <div class="kpi"><span class="eyebrow">Patrimônio investido</span><span class="val">${fmt(invTotal())}</span><span class="sub">${INV?'Inter '+fmt(INV.total):''}${INV&&XP?' + ':''}${XP?'XP '+fmt(XP.patrimonio):''}${FORA.length?' + '+fmt(foraTotal())+' em Tesouro/cripto':''}</span></div>
+    <div class="kpi"><span class="eyebrow">Patrimônio investido</span><span class="val">${fmt(invTotal())}</span><span class="sub">${INV?'Inter '+fmt(INV.total):''}${INV&&XP?' + ':''}${XP?'XP '+fmt(XP.patrimonio):''}${FORA.length?' + '+fmt(foraTotal())+' em '+[...new Set(FORA.map(f=>f.produto.startsWith('Tesouro')?'Tesouro':'cripto'))].join('/'):''}</span></div>
     ${caixaKpi()}`;
   drawConciliacao();
 }
@@ -603,7 +603,7 @@ function ativos(){
   const L=[],cls=c=>/renda fixa/i.test(c)?'Renda fixa':c;
   if(INV)INV.posicoes.forEach(p=>L.push({nome:p.produto,classe:cls(p.classe),onde:'Inter',valor:p.valor,aplicado:p.aplicado,info:p.info}));
   if(XP){
-    XP.posicoes.forEach(p=>L.push({nome:p.ativo,classe:cls(p.classe),onde:'XP',valor:p.valor,aplicado:p.aplicado,info:[p.sub,p.info].filter(Boolean).join(' · ')}));
+    XP.posicoes.forEach(p=>L.push({nome:p.ativo,classe:cls(p.classe),onde:'XP',valor:p.valor,aplicado:p.aplicado,info:[p.sub,p.info,p.sem_atualizacao&&`valor de ${dmY(p.sem_atualizacao)}: a XP parou de informar esta aplicação`].filter(Boolean).join(' · ')}));
     if(XP.saldo_conta>0)L.push({nome:'Saldo parado na conta da XP',classe:'Caixa na corretora',onde:'XP',valor:XP.saldo_conta,aplicado:null,info:'Ainda não aplicado em nenhum produto'});
   }
   FORA.forEach(f=>{const m=f.valor!=null,brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});

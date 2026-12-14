@@ -64,9 +64,19 @@ def produto(tipo, cat, desc):
     return next((nome for trecho, nome in PRODUTOS_INTER if trecho in d), desc)
 
 
-def fora_da_pluggy(prod):
-    """Produto comprado pelo Inter que não aparece nas posições da Pluggy (fica a preço de custo)."""
-    return prod.startswith("Tesouro ") or prod.startswith("Criptomoedas")
+def fora_da_pluggy(prod, cotados=()):
+    """Produto comprado pelo Inter que não aparece nas posições da Pluggy (fica a preço de custo).
+
+    "cotados" são os produtos que a Pluggy já lista no Inter: o Tesouro, por exemplo, passou a vir em 22/11/2026.
+    """
+    return (prod.startswith("Tesouro ") or prod.startswith("Criptomoedas")) and prod not in cotados
+
+
+def produtos_cotados():
+    """Nomes das linhas da carteira do Inter que vêm da Pluggy."""
+    if not INTER_INV.exists():
+        return set()
+    return {p["produto"] for p in json.loads(INTER_INV.read_text(encoding="utf-8"))["posicoes"]}
 
 
 def montar_pagina():
@@ -130,9 +140,9 @@ def carregar_inter_inv(tx):
     if not INTER_INV.exists():
         return None
     inv = json.loads(INTER_INV.read_text(encoding="utf-8"))
-    fluxo = defaultdict(float)
+    fluxo, cotados = defaultdict(float), {p["produto"] for p in inv["posicoes"]}
     for t in tx:
-        if t[2] == "Investimentos" and t[7] != "XP" and not fora_da_pluggy(t[7]):
+        if t[2] == "Investimentos" and t[7] != "XP" and not fora_da_pluggy(t[7], cotados):
             fluxo[t[0][:7]] += t[4] if t[3] == "aporte" else -t[4]
     ant = None
     for m in inv["mensal"]:
@@ -218,7 +228,7 @@ def resumo_indices(ind):
             "cdi_ate": ultimo_cdi, "ipca_ate": ipca[-1][0]}
 
 
-def carregar_caixa(linhas, tipos, tx, manuais=None):
+def carregar_caixa(linhas, tipos, tx, manuais=None, cotados=()):
     """Dinheiro parado nas contas e o saldo da conta do Inter no fim de cada mês, refeito pelo extrato.
 
     O extrato do Inter vem completo desde a abertura da conta, então a soma de todos os lançamentos
@@ -241,7 +251,7 @@ def carregar_caixa(linhas, tipos, tx, manuais=None):
             a, m = (a + 1, 1) if m == 12 else (a, m + 1)
     fora = defaultdict(float)
     for t in tx:
-        if fora_da_pluggy(t[7]):
+        if fora_da_pluggy(t[7], cotados):
             fora[t[7]] += t[4] if t[3] == "aporte" else -t[4]
     saldos = json.loads(PLUGGY.read_text(encoding="utf-8")).get("saldos", {}) if PLUGGY.exists() else {}
     return {"inter": saldos.get("inter"), "xp": saldos.get("xp"), "em": saldos.get("em"),
@@ -451,7 +461,7 @@ def main():
         t[8] = motivo(t[8], conhecidas)
     mercado = json.loads(MERCADO.read_text(encoding="utf-8")) if MERCADO.exists() else None
     manuais = cotar_pelo_mercado(carregar_cotacoes_manuais(), mercado, (carregar_indices() or {}).get("cdi"))
-    caixa = carregar_caixa(linhas, tipos, tx, manuais)
+    caixa = carregar_caixa(linhas, tipos, tx, manuais, produtos_cotados())
     tx = sorted(tx + carregar_ajustes(), key=lambda t: t[0])
 
     SAIDA_JSON.write_text(json.dumps(tx, ensure_ascii=False), encoding="utf-8")

@@ -83,6 +83,36 @@ class Pluggy:
             caminho = "/v2/transactions" + r["next"] if r.get("next") else None
         return tudo
 
+    def operacoes(self, investimento):
+        """Compras e vendas de um investimento (quantidade e preço de cada uma)."""
+        tudo, pagina = [], 1
+        while True:
+            r = self.chamar("GET", f"/investments/{investimento}/transactions?pageSize=500&page={pagina}")
+            tudo += r["results"]
+            if pagina >= (r.get("totalPages") or 1):
+                return tudo
+            pagina += 1
+
+
+def preco_medio(operacoes, quantidade):
+    """Custo das ações que você tem hoje, pelas compras e vendas → (custo, preço médio), ou None.
+
+    Só vale quando as operações explicam toda a quantidade atual: se a Pluggy só tem parte do
+    histórico (ex.: PETR4, comprada antes da janela), o preço médio do portal continua valendo.
+    Vendas tiram custo pelo preço médio do momento; taxas da nota não entram (a Pluggy não separa por ativo).
+    """
+    qtd = custo = 0.0
+    for o in sorted(operacoes, key=lambda o: o["date"]):
+        q = o.get("quantity") or 0
+        if o.get("type") == "BUY":
+            qtd, custo = qtd + q, custo + (o.get("amount") or q * (o.get("value") or 0))
+        elif o.get("type") == "SELL" and qtd:
+            custo -= custo * min(q, qtd) / qtd
+            qtd -= min(q, qtd)
+    if not qtd or abs(qtd - quantidade) > 1e-6:
+        return None
+    return round(custo, 2), round(custo / qtd, 2)
+
 
 def esperar_rede(limite=300):
     """Espera a internet voltar (o Mac pode estar acordando com o Wi-Fi ainda desligado)."""
@@ -124,8 +154,8 @@ def dia(iso):
 
 
 def nome_ativo(p):
-    """Mesmo nome que o painel já usa: 'PETR4', 'LTN jan/2027', 'CDB Banco XP out/2027'."""
-    if p["type"] == "EQUITY":
+    """Mesmo nome que o painel já usa: 'PETR4', 'SPXI11', 'LTN jan/2027', 'CDB Banco XP out/2027'."""
+    if p["type"] in ("EQUITY", "ETF") and p.get("code"):
         return p["code"]
     venc = dia(p["dueDate"]) if p.get("dueDate") else None
     sufixo = f" {MESES[venc.month - 1]}/{venc.year}" if venc else ""
@@ -141,6 +171,9 @@ def nova_posicao(p):
     if p["type"] == "EQUITY":
         q = p.get("quantity") or 0
         return {"classe": "Ações", "sub": "Renda variável", "info": f"{q:g} {'ação' if q == 1 else 'ações'}"}
+    if p["type"] == "ETF":
+        q = p.get("quantity") or 0
+        return {"classe": "Ações", "sub": "ETF", "info": f"{q:g} {'cota' if q == 1 else 'cotas'}"}
     sub = {"CDI": "Pós-fixado", "SELIC": "Selic", "IPCA": "IPCA+"}.get(p.get("rateType"), "Prefixado")
     classe = {"TREASURY": "Tesouro Direto"}.get(p["subtype"], "Renda Fixa" if p["type"] == "FIXED_INCOME" else "Outros")
     taxa = f"{p['rate']:g}% do CDI · " if p.get("rateType") == "CDI" and p.get("rate") else ""
@@ -187,22 +220,43 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
         pos["valor"] = round(p["amount"], 2)
         if p.get("amountOriginal"):
             pos["aplicado"] = round(p["amountOriginal"], 2)
-        elif p["type"] == "EQUITY":
+        elif p["type"] in ("EQUITY", "ETF"):
             q = p.get("quantity") or 0
+            un = ("cota", "cotas") if p["type"] == "ETF" else ("ação", "ações")
+            calc = preco_medio(pluggy.operacoes(p["id"]), q) if p.get("id") else None
             pm = re.search(r"PM R\$ ([\d.,]+)", pos.get("info", ""))
             qtd_antiga = re.match(r"(\d+)", pos.get("info", ""))
-            if not (pm and qtd_antiga and int(qtd_antiga.group(1)) == q):
-                pos["aplicado"] = None  # comprou ou vendeu: o preço médio novo não vem pela Pluggy
-                pos["info"] = f"{q:g} {'ação' if q == 1 else 'ações'}"
+            if calc:
+                pos["aplicado"] = calc[0]
+                pos["info"] = f"{q:g} {un[q != 1]} · PM R$ {calc[1]:.2f}".replace(".", ",")
+            elif not (pm and qtd_antiga and int(qtd_antiga.group(1)) == q):
+                pos["aplicado"] = None  # comprou ou vendeu e as operações da Pluggy não cobrem tudo
+                pos["info"] = f"{q:g} {un[q != 1]}"
+        pos["visto_em"] = hoje.isoformat()
+        pos.pop("sem_atualizacao", None)
         novas.append(pos)
+
+    # a XP às vezes marca uma aplicação como resgatada (TOTAL_WITHDRAWAL) sem o dinheiro voltar para a conta.
+    # Sem um crédito do tamanho dela desde a última vez que apareceu, ela fica na carteira com o último valor.
+    movs = {c["id"]: pluggy.transacoes(c["id"]) for c in contas}
+    digital = next((c["id"] for c in contas if any("Pix recebido de" in t["description"] for t in movs[c["id"]])), None)
+    vistos = {p["ativo"] for p in novas}
+    for nome, antiga in antigas.items():
+        if nome in vistos or not antiga.get("valor"):
+            continue
+        desde = antiga.get("visto_em") or xp["atualizado_em"]
+        voltou = any(t["amount"] >= 0.5 * antiga["valor"] and dia(t["date"]).isoformat() >= desde
+                     and lancamento_xp(t)[1] not in ("transferencia", "provento")
+                     for conta, ts in movs.items() if conta != digital for t in ts)
+        if not voltou:
+            novas.append({**antiga, "sem_atualizacao": desde})
+            print(f"  XP: {nome} sumiu da Pluggy sem resgate na conta; fica com o valor de {desde}")
     xp["posicoes"] = novas
     xp["saldo_conta"] = round(sum(c["balance"] for c in contas), 2)
     xp["patrimonio"] = round(sum(p["valor"] for p in novas) + xp["saldo_conta"], 2)
     xp["atualizado_em"] = hoje.isoformat()
 
     # movimentos: a conta digital mostra os Pix vindos do Inter; a de investimentos, proventos e compras
-    movs = {c["id"]: pluggy.transacoes(c["id"]) for c in contas}
-    digital = next((c["id"] for c in contas if any("Pix recebido de" in t["description"] for t in movs[c["id"]])), None)
     for c in contas:
         for t in movs[c["id"]]:
             quem = t["description"].lower()
@@ -260,6 +314,8 @@ def grupo_inter(p):
     """Em qual linha da carteira do painel entra cada aplicação do Inter."""
     if p["type"] == "MUTUAL_FUND":
         return "Fundos", "Fundo " + re.sub(r"\s+FIC.*$", "", p["name"]).strip()
+    if p.get("subtype") == "TREASURY":
+        return "Tesouro Direto", p["name"]  # mesmo nome que o extrato gera ("Tesouro Prefixado 2029")
     return "Renda fixa", {"CDB": "CDB Banco Inter", "LCI": "LCI IPCA+", "LCA": "LCA"}.get(p.get("subtype"), p["name"])
 
 
