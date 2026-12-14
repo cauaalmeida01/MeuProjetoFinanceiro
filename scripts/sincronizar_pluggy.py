@@ -14,6 +14,7 @@ import fcntl
 import json
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -383,6 +384,7 @@ def main():
     eu = gerar_painel.carregar_regras()[3]
     linhas, investimentos, falhas = [], [], 0
     saldos = {}  # dinheiro parado na conta corrente de cada banco, para o card "Caixa agora"
+    itens = {}  # situação de cada banco na Pluggy, para a checagem "banco-atrasado" (saude_dados.py)
     item_ids = [i.strip() for i in env["PLUGGY_ITEM_IDS"].split(",") if i.strip()]
     for item_id in item_ids:
         # um banco com problema não impede de salvar o outro
@@ -391,6 +393,10 @@ def main():
             contas = pluggy.chamar("GET", f"/accounts?itemId={item_id}")["results"]
             nomes = ", ".join(c["name"] for c in contas) or "sem contas"
             print(f"Item {item_id[:8]}: {item['status']} · atualizado {item.get('lastUpdatedAt', '')[:10]} · {nomes}")
+            banco_item = next(("inter" if "INTER" in c["name"].upper() else "xp" for c in contas
+                          if c["type"] == "BANK" and ("INTER" in c["name"].upper() or c["name"].upper().startswith("XP"))), None)
+            if banco_item:
+                itens[banco_item] = {"status": item["status"], "atualizado": item.get("lastUpdatedAt")}
             if item["status"] != "UPDATED":
                 print(f"  Atenção: {item.get('statusDetail') or item.get('error')}")
             for c in contas:
@@ -420,6 +426,7 @@ def main():
     INVESTIMENTOS.write_text(json.dumps({"atualizado_em": date.today().isoformat(),
                                          "sincronizado_em": datetime.now(FUSO).isoformat(timespec="seconds"),
                                          "saldos": {**saldos, "em": datetime.now(FUSO).isoformat(timespec="seconds")},
+                                         "itens": itens,
                                          "posicoes": investimentos},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
     if linhas:
@@ -445,6 +452,21 @@ def main():
         print(f"Atenção: não deu para atualizar o Radar B3 ({e})")
     print()
     gerar_painel.main()
+    avisar_celular()
+
+
+def avisar_celular():
+    """Manda para o celular os alertas novos de saúde dos dados (scripts/notificar_push.py, Python do .venv)."""
+    python = RAIZ / ".venv" / "bin" / "python"
+    if not python.exists():
+        return
+    try:
+        r = subprocess.run([str(python), str(RAIZ / "scripts" / "notificar_push.py")], cwd=RAIZ,
+                           capture_output=True, text=True, timeout=120)
+        if r.stdout.strip() or r.returncode:
+            print((r.stdout + r.stderr).strip().splitlines()[-1])
+    except Exception as e:  # notificação nunca derruba a sincronização
+        print(f"Atenção: não deu para avisar o celular ({e})")
 
 
 if __name__ == "__main__":

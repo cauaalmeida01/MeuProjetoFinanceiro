@@ -3,6 +3,7 @@ const RAW=/*__DADOS__*/[];
 const XP=/*__XP__*/null;
 const INV=/*__INTERINV__*/null;
 const SYNC=/*__SYNC__*/null;
+const SAUDE=/*__SAUDE__*/null;  // alertas de saude_dados.py: número do painel que pode estar errado
 const CAIXA=/*__CAIXA__*/null;  // saldos das contas e saldo do Inter mês a mês, refeito pelo extrato
 const IND=/*__INDICES__*/null;
 const RADAR=/*__RADAR__*/null;
@@ -581,7 +582,7 @@ async function initLocal(){
   try{ST=await api('/api/status')}
   catch(e){$('radar-dica').hidden=false;return}  // servidor desligado: só a dica de como ligar
   Object.entries(ST.tarefas).forEach(([k,v])=>vistos.add(k+v.fim));
-  document.body.classList.add('local');drawLocal();poll();drawRevisar();
+  document.body.classList.add('local');drawLocal();poll();drawRevisar();initPush();
   const analisar=async t=>{try{await api('/api/analisar',{ticker:t});rmsg(`Análise de ${t} iniciada.`);poll()}catch(e){rmsg(e.message,true)}};
   $('radar-add').addEventListener('submit',async e=>{e.preventDefault();const t=$('radar-tk').value.trim().toUpperCase();if(!t)return;
     const b=e.submitter||$('radar-add').querySelector('[data-acao="adicionar"]');b.disabled=true;rmsg(`Buscando ${t}…`);
@@ -716,8 +717,51 @@ if(DEMO){
 if(SYNC){const d=new Date(SYNC);$('synced').hidden=false;
   $('synced').textContent=`Atualizado a última vez: ${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`}
 
+/* ---------- saúde dos dados ---------- */
+function drawSaude(){
+  const el=$('saude');if(!el||!SAUDE)return;
+  const A=SAUDE.alertas,erro=A.some(a=>a.nivel==='erro'),n=SAUDE.checagens.length;
+  const quando=s=>{const d=new Date(s);return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})};
+  el.hidden=false;el.className='saude'+(A.length?(erro?' erro':' tem'):'');
+  el.innerHTML=`<div class="sd-head"><h2>${A.length?`⚠ Saúde dos dados · ${A.length} ${A.length>1?'alertas':'alerta'}`:'<span class="sd-ok">✓</span> Dados conferidos'}</h2>
+    <span class="hint" title="${esc(SAUDE.checagens.join('\n'))}">${n} checagens a cada sincronização${A.length?'':' · nenhum alerta'}</span></div>`+
+    (A.length?`<ul class="sd-list">${A.map(a=>`<li class="sd-a ${a.nivel}"><i aria-hidden="true"></i><b>${esc(a.titulo)}</b><p>${esc(a.detalhe)} <span title="Primeira vez que apareceu">· desde ${quando(a.desde)}</span></p></li>`).join('')}</ul>`:'')+
+    `<div class="sd-push so-local" id="sd-push"></div>`;
+  drawPush();
+}
+// notificações: só no app da tela inicial (iPhone) ou num navegador com Web Push, servido pelo servidor local
+let PUSH={sw:null,sub:null};
+const b64u=s=>{const p='='.repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+function drawPush(){
+  const el=$('sd-push');if(!el)return;
+  const ios=/iPhone|iPad/.test(navigator.userAgent),app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)){
+    el.innerHTML=ios&&!app?'Para receber estes alertas no iPhone, abra o painel pelo ícone da tela inicial.':'';return}
+  if(PUSH.sub){el.innerHTML='🔔 Notificações ligadas neste aparelho <button class="btn" type="button" data-p="teste">Testar</button><button class="btn" type="button" data-p="sair">Desligar</button>';return}
+  el.innerHTML=Notification.permission==='denied'?'As notificações foram bloqueadas nos ajustes deste aparelho.':'<button class="btn" type="button" data-p="ligar">🔔 Avisar no celular quando surgir um alerta</button>';
+}
+async function initPush(){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window))return drawPush();
+  try{PUSH.sw=await navigator.serviceWorker.register('/sw.js');PUSH.sub=await PUSH.sw.pushManager.getSubscription()}catch(e){}
+  drawPush();
+}
+$('saude').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-p]');if(!b)return;b.disabled=true;
+  try{
+    if(b.dataset.p==='ligar'){
+      if(await Notification.requestPermission()!=='granted')return drawPush();
+      const {chave}=await api('/api/push/chave');
+      PUSH.sub=await PUSH.sw.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(chave)});
+      await api('/api/push/inscrever',PUSH.sub.toJSON());
+    }else if(b.dataset.p==='teste'){await api('/api/push/teste',{})}
+    else if(b.dataset.p==='sair'){const j=PUSH.sub.toJSON();await PUSH.sub.unsubscribe();PUSH.sub=null;await api('/api/push/cancelar',j)}
+  }catch(err){alert('Não deu: '+err.message)}
+  finally{b.disabled=false;drawPush()}
+});
+
 function render(){drawFilters();drawKpis();drawCharts();drawInsights();drawCal();drawTable();drawTop();drawInv()}
 render();
 drawRadar();
+drawSaude();
 initLocal();
 })();

@@ -11,7 +11,8 @@ Com ele rodando, o painel ganha:
 - "Analisar" em cada ação, que roda a skill /analisar-acao pelo Claude Code em segundo plano;
 - a lista de relatórios de dados/relatorios/, para ler no próprio painel;
 - "Sincronizar agora" (scripts/sincronizar_pluggy.py);
-- manifesto e ícone para "Adicionar à Tela de Início" abrir como app, em tela cheia (PWA).
+- manifesto e ícone para "Adicionar à Tela de Início" abrir como app, em tela cheia (PWA);
+- notificações dos alertas de saúde dos dados (sw.js, /api/push/*, scripts/notificar_push.py).
 Pelo Live Server (ou outra página em 127.0.0.1/localhost) os botões também aparecem, desde que este
 servidor esteja rodando: o painel o procura na porta 8765. Aberto como arquivo, fica sem os botões.
 """
@@ -52,12 +53,15 @@ PWA_HEAD = """<link rel="manifest" href="/manifest.webmanifest">
 ARQUIVOS_PWA = {  # caminho pedido → (arquivo, tipo); lista fechada, nada além disso sai da pasta
     "/manifest.webmanifest": (RAIZ / "painel" / "manifest.webmanifest", "application/manifest+json"),
     "/apple-touch-icon.png": (RAIZ / "painel" / "icones" / "icone-180.png", "image/png"),
+    "/sw.js": (RAIZ / "painel" / "sw.js", "text/javascript; charset=utf-8"),
     **{f"/icones/icone-{n}.png": (RAIZ / "painel" / "icones" / f"icone-{n}.png", "image/png") for n in (180, 192, 512)},
 }
 # páginas do próprio computador (este servidor, o Live Server do VS Code etc.) podem usar a API
 ORIGEM_LOCAL = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$")
 HOST_LOCAL = {"127.0.0.1", "localhost"}
 NOME_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
+ENDERECO_PUSH = re.compile(r"^https://([a-z0-9-]+\.)*(web\.push\.apple\.com|fcm\.googleapis\.com|"
+                           r"updates\.push\.services\.mozilla\.com|notify\.windows\.com)/[^\s]{1,2000}$")
 NOME_RELATORIO = re.compile(r"^ANALISE-[A-Z]{4}\d{1,2}-\d{4}-\d{2}-\d{2}\.md$")
 # o que o Claude pode fazer sozinho durante a análise: rodar o radar, buscar na web e salvar o relatório
 FERRAMENTAS = ["Bash(python3 scripts/radar_b3.py:*)", "WebSearch", "WebFetch"]
@@ -74,6 +78,27 @@ def hosts_extras(env=RAIZ / ".env"):
 
 
 HOSTS = hosts_extras()
+def push(*args):
+    """Roda scripts/notificar_push.py com o Python do .venv (é lá que está a pywebpush)."""
+    python = RAIZ / ".venv" / "bin" / "python"
+    if not python.exists():
+        raise RuntimeError("as notificações precisam do .venv com a pywebpush (pip install pywebpush)")
+    r = subprocess.run([str(python), str(RAIZ / "scripts" / "notificar_push.py"), *args],
+                       cwd=RAIZ, capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1][:300])
+    return r.stdout.strip()
+
+
+def inscrever(sub, sair=False):
+    """Guarda (ou tira) o endereço de push de um aparelho em dados/push_inscricoes.json."""
+    caminho = RAIZ / "dados" / "push_inscricoes.json"
+    lista = json.loads(caminho.read_text(encoding="utf-8")) if caminho.exists() else []
+    lista = [x for x in lista if x["endpoint"] != sub["endpoint"]] + ([] if sair else [sub])
+    caminho.write_text(json.dumps(lista, indent=1), encoding="utf-8")
+    return len(lista)
+
+
 trava = threading.Lock()  # radar, sincronização e geração do painel mexem nos mesmos arquivos
 tarefas = {}  # "analise:PETR4" / "sincronizar" → {estado, inicio, fim, mensagem}
 
@@ -197,6 +222,11 @@ class Painel(BaseHTTPRequestHandler):
             return self.responder(200, arquivo.read_bytes(), tipo) if arquivo.exists() else self.responder(404, {"erro": "não encontrado"})
         if caminho == "/api/status":
             return self.responder(200, {"ok": True, "tarefas": tarefas, "relatorios": relatorios()})
+        if caminho == "/api/push/chave":
+            try:
+                return self.responder(200, {"chave": push("chave")})
+            except Exception as e:
+                return self.responder(503, {"erro": str(e)})
         if caminho == "/api/relatorio":
             nome = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p).get("nome", "")
             if not NOME_RELATORIO.match(nome) or not (RELATORIOS / nome).exists():
@@ -235,6 +265,18 @@ class Painel(BaseHTTPRequestHandler):
                 return self.responder(400, {"erro": "Descrição ou categoria inválida."})
             rodar(salvar_categoria, desc, categoria)
             return self.responder(200, {"ok": True})
+        if self.path in ("/api/push/inscrever", "/api/push/cancelar"):
+            sub = {"endpoint": str(corpo.get("endpoint", "")), "keys": corpo.get("keys") or {}}
+            # só serviços de push conhecidos: o servidor nunca manda nada para um endereço qualquer
+            if not ENDERECO_PUSH.match(sub["endpoint"]) or not all(isinstance(sub["keys"].get(k), str) for k in ("p256dh", "auth")):
+                return self.responder(400, {"erro": "Inscrição de notificação inválida."})
+            sub["keys"] = {k: sub["keys"][k] for k in ("p256dh", "auth")}
+            return self.responder(200, {"ok": True, "aparelhos": inscrever(sub, sair=self.path.endswith("cancelar"))})
+        if self.path == "/api/push/teste":
+            try:
+                return self.responder(200, {"ok": True, "mensagem": push("teste")})
+            except Exception as e:
+                return self.responder(503, {"erro": str(e)})
         if self.path == "/api/analisar":
             iniciou = em_segundo_plano(f"analise:{ticker}", lambda: analisar(ticker))
             return self.responder(202 if iniciou else 409, {"ok": iniciou, "erro": None if iniciou else "Essa análise já está rodando."})

@@ -11,11 +11,12 @@ Saída:   dados/transacoes.json e painel/index.html
 import json
 import re
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
 import base_dados
+import saude_dados
 import sugerir_categorias
 
 import importar_extrato
@@ -28,6 +29,8 @@ INTER_INV = RAIZ / "dados" / "inter_invest.json"
 PLUGGY = RAIZ / "dados" / "pluggy_investimentos.json"
 INDICES = RAIZ / "dados" / "indices.json"
 MERCADO = RAIZ / "dados" / "mercado.json"
+SAUDE = RAIZ / "dados" / "saude.json"
+SAUDE_HISTORICO = RAIZ / "dados" / "saude_historico.json"
 RADAR = RAIZ / "dados" / "radar_b3.json"
 BASE = RAIZ / "painel" / "base.html"
 SAIDA_JSON = RAIZ / "dados" / "transacoes.json"
@@ -303,6 +306,25 @@ def cotar_pelo_mercado(manuais, mercado, cdi):
     return saida
 
 
+def checar_saude(tx, caixa, mercado, agora=None):
+    """Roda as checagens de saude_dados.py, guarda dados/saude.json e devolve o que vai para o painel."""
+    agora = agora or datetime.now().astimezone()
+    xp = json.loads(XP.read_text(encoding="utf-8")) if XP.exists() else None
+    inter = json.loads(INTER_INV.read_text(encoding="utf-8")) if INTER_INV.exists() else None
+    cotados = {p["produto"] for p in (inter or {}).get("posicoes", [])}
+    historico = saude_dados.atualizar_historico(saude_dados.ler(SAUDE_HISTORICO, []), agora,
+                                                (inter or {}).get("total"), (xp or {}).get("patrimonio"))
+    ctx = saude_dados.Contexto(
+        agora=agora, xp=xp, inter_inv=inter, caixa=caixa, mercado=mercado, indices=carregar_indices(),
+        pluggy=saude_dados.ler(PLUGGY), historico=historico[:-1] if historico else [],
+        fluxo_inter=[(t[0], t[4] if t[3] == "aporte" else -t[4]) for t in tx
+                     if t[2] == "Investimentos" and t[7] != "XP" and not fora_da_pluggy(t[7], cotados)])
+    saude = saude_dados.resultado(saude_dados.rodar(ctx), saude_dados.ler(SAUDE), agora)
+    SAUDE_HISTORICO.write_text(json.dumps(historico), encoding="utf-8")
+    SAUDE.write_text(json.dumps(saude, ensure_ascii=False, indent=1), encoding="utf-8")
+    return saude
+
+
 def ultima_sincronizacao():
     """Data e hora da última sincronização com a Pluggy, gravada por sincronizar_pluggy.py."""
     if not PLUGGY.exists():
@@ -463,6 +485,7 @@ def main():
     manuais = cotar_pelo_mercado(carregar_cotacoes_manuais(), mercado, (carregar_indices() or {}).get("cdi"))
     caixa = carregar_caixa(linhas, tipos, tx, manuais, produtos_cotados())
     tx = sorted(tx + carregar_ajustes(), key=lambda t: t[0])
+    saude = checar_saude(tx, caixa, mercado)
 
     SAIDA_JSON.write_text(json.dumps(tx, ensure_ascii=False), encoding="utf-8")
     ind = carregar_indices()
@@ -475,6 +498,7 @@ def main():
             .replace("/*__INTERINV__*/null", json.dumps(carregar_inter_inv(tx), ensure_ascii=False))
             .replace("/*__SYNC__*/null", json.dumps(ultima_sincronizacao()))
             .replace("/*__CAIXA__*/null", json.dumps(caixa, ensure_ascii=False))
+            .replace("/*__SAUDE__*/null", json.dumps(saude, ensure_ascii=False))
             .replace("/*__INDICES__*/null", json.dumps(resumo_indices(ind)))
             .replace("/*__RADAR__*/null", RADAR.read_text(encoding="utf-8") if RADAR.exists() else "null")
             .replace("/*__REVISAR__*/[]", json.dumps(sugerir_categorias.revisar(tx, parece_pessoa), ensure_ascii=False)))

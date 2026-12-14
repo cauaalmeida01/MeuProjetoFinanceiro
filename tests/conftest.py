@@ -28,6 +28,9 @@ def isolar(tmp_path, monkeypatch):
         "INDICES": dados / "indices.json",
         "RADAR": dados / "radar_b3.json",
         "SAIDA_JSON": dados / "transacoes.json",
+        "MERCADO": dados / "mercado.json",
+        "SAUDE": dados / "saude.json",
+        "SAUDE_HISTORICO": dados / "saude_historico.json",
         "SAIDA_HTML": tmp_path / "painel" / "index.html",
     }.items():
         monkeypatch.setattr(gerar_painel, nome, arquivo)
@@ -43,6 +46,7 @@ def isolar(tmp_path, monkeypatch):
     monkeypatch.setattr(radar_b3, "INDICES", dados / "indices.json")
     monkeypatch.setattr(radar_b3, "ENV", tmp_path / ".env")
     monkeypatch.setattr(servidor, "PAINEL", tmp_path / "painel" / "index.html")
+    monkeypatch.setattr(servidor, "RAIZ", tmp_path)
     monkeypatch.setattr(servidor, "RELATORIOS", dados / "relatorios")
     monkeypatch.setattr(gerar_demo, "RAIZ", tmp_path)
     monkeypatch.setattr(gerar_demo, "SAIDA", tmp_path / "docs" / "index.html")

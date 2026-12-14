@@ -307,3 +307,34 @@ def test_so_os_arquivos_do_app_saem_da_pasta(api, caminho):
 
 def test_arquivos_do_app_tambem_exigem_host_conhecido(api):
     assert api("GET", "/manifest.webmanifest", headers={"Host": "malicioso.com"})[0] == 403
+
+
+SUB = {"endpoint": "https://web.push.apple.com/QGxyz", "keys": {"p256dh": "BPk", "auth": "a1", "extra": "x"}}
+
+
+def test_inscreve_e_cancela_o_aparelho(api):
+    assert json.loads(api("POST", "/api/push/inscrever", SUB)[1])["aparelhos"] == 1
+    assert json.loads(api("POST", "/api/push/inscrever", SUB)[1])["aparelhos"] == 1  # não duplica
+    salvo = json.loads((s.RAIZ / "dados" / "push_inscricoes.json").read_text(encoding="utf-8"))
+    assert salvo == [{"endpoint": SUB["endpoint"], "keys": {"p256dh": "BPk", "auth": "a1"}}]
+    assert json.loads(api("POST", "/api/push/cancelar", SUB)[1])["aparelhos"] == 0
+
+
+@pytest.mark.parametrize("sub", [{**SUB, "endpoint": "https://site-qualquer.com/x"}, {**SUB, "endpoint": "http://web.push.apple.com/x"},
+                                 {**SUB, "keys": {"p256dh": "x"}}])
+def test_recusa_inscricao_para_endereco_qualquer(api, sub):
+    assert api("POST", "/api/push/inscrever", sub)[0] == 400
+
+
+def test_inscricao_exige_origem_conhecida(api):
+    assert api("POST", "/api/push/inscrever", SUB, {"Origin": "https://site-qualquer.com"})[0] == 403
+
+
+def test_service_worker_e_servido_sem_cache(api):
+    status, corpo, h = api("GET", "/sw.js")
+    assert status == 200 and h["Content-Type"].startswith("text/javascript") and "addEventListener('fetch'" not in corpo  # sem cache de nada
+
+
+def test_chave_sem_venv_explica_o_que_falta(api):
+    status, corpo, _ = api("GET", "/api/push/chave")
+    assert status == 503 and "pywebpush" in json.loads(corpo)["erro"]
