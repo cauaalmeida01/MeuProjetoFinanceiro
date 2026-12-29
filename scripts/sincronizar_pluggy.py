@@ -203,6 +203,51 @@ def lancamento_xp(t):
     return d.strip(), "outro"
 
 
+PRAZO_COMPRA = 10  # dias que uma compra pode ficar sem virar posição antes de o painel desistir dela
+
+
+def compras_em_processamento(xp, antigas, novas, invest, hoje):
+    """Compras que já saíram da conta da XP mas ainda não aparecem como posição (o Tesouro leva até um dia útil).
+
+    Sem isso, o patrimônio "cai" o valor da compra até a XP mostrar o título. Cada compra guarda quanto a
+    carteira tinha de aplicado e de valor antes dela; quando um dos dois sobe ~o valor da compra, ela chegou.
+    Em xp.json: "compras_pendentes" (aguardando) e "compras_conferidas" (já resolvidas, para não voltar).
+    """
+    soma = lambda ps, k: sum(p.get(k) or 0 for p in ps)  # noqa: E731
+    limite = (hoje - timedelta(days=PRAZO_COMPRA)).isoformat()
+    # na primeira vez só olha as compras de ontem para cá: as mais antigas já tiveram tempo de chegar
+    desde = limite if "compras_conferidas" in xp else (hoje - timedelta(days=1)).isoformat()
+    pendentes = list(xp.get("compras_pendentes", []))
+    conferidas = {tuple(c) for c in xp.get("compras_conferidas", [])}
+    conhecidas = conferidas | {(c["data"], c["valor"]) for c in pendentes}
+    for t in sorted(invest, key=lambda t: t["date"]):
+        desc, tipo = lancamento_xp(t)
+        d, v = dia(t["date"]).isoformat(), round(-t["amount"], 2)
+        if tipo == "compra" and v > 0 and d >= desde and (d, v) not in conhecidas:
+            pendentes.append({"data": d, "descricao": desc, "valor": v,
+                              "aplicado_antes": round(soma(antigas, "aplicado"), 2), "valor_antes": round(soma(antigas, "valor"), 2)})
+            conhecidas.add((d, v))
+    ficam = []
+    for c in pendentes:
+        chegou = (soma(novas, "aplicado") - c["aplicado_antes"] >= 0.9 * c["valor"]
+                  or soma(novas, "valor") - c["valor_antes"] >= 0.9 * c["valor"])
+        if chegou or c["data"] < limite:
+            conferidas.add((c["data"], c["valor"]))
+        else:
+            ficam.append(c)
+    xp["compras_pendentes"] = ficam
+    xp["compras_conferidas"] = sorted([list(k) for k in conferidas if k[0] >= limite])
+    saida = []
+    for c in ficam:
+        classe = "Tesouro Direto" if "Tesouro" in c["descricao"] else "Ações" if "bolsa" in c["descricao"] else "Renda Fixa"
+        dm = "/".join(reversed(c["data"].split("-")[1:]))
+        saida.append({"ativo": f"{classe} comprado em {dm}", "classe": classe, "sub": "Em processamento",
+                      "info": f"O dinheiro saiu da conta em {dm} e a XP ainda não mostra a posição; conta pelo valor pago",
+                      "valor": c["valor"], "aplicado": c["valor"], "em_processamento": c["data"]})
+        print(f"  XP: {c['descricao']} de {dm} (R$ {c['valor']:.2f}) ainda não virou posição; conta pelo valor pago")
+    return saida
+
+
 def atualizar_xp(pluggy, contas, posicoes, eu):
     """Atualiza dados/xp.json com a posição, o saldo, os lançamentos e os Pix vindos do Inter."""
     if not gerar_painel.XP.exists():
@@ -213,7 +258,7 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
     xp.setdefault("performance_em", xp["atualizado_em"])
 
     # posições: atualiza as que já existiam (mantendo nome, classe e preço médio) e cria as novas
-    antigas = {p["ativo"]: p for p in xp["posicoes"]}
+    antigas = {p["ativo"]: p for p in xp["posicoes"] if not p.get("em_processamento")}
     novas = []
     for p in posicoes:
         nome = nome_ativo(p)
@@ -252,9 +297,10 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
         if not voltou:
             novas.append({**antiga, "sem_atualizacao": desde})
             print(f"  XP: {nome} sumiu da Pluggy sem resgate na conta; fica com o valor de {desde}")
-    xp["posicoes"] = novas
+    invest = [t for c in contas if c["id"] != digital for t in movs[c["id"]]]
+    xp["posicoes"] = novas + compras_em_processamento(xp, list(antigas.values()), novas, invest, hoje)
     xp["saldo_conta"] = round(sum(c["balance"] for c in contas), 2)
-    xp["patrimonio"] = round(sum(p["valor"] for p in novas) + xp["saldo_conta"], 2)
+    xp["patrimonio"] = round(sum(p["valor"] for p in xp["posicoes"]) + xp["saldo_conta"], 2)
     xp["atualizado_em"] = hoje.isoformat()
 
     # movimentos: a conta digital mostra os Pix vindos do Inter; a de investimentos, proventos e compras
@@ -269,7 +315,6 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
     xp["envios_inter_para_xp"].sort()
     xp["retornos_xp_para_inter"].sort()
 
-    invest = [t for c in contas if c["id"] != digital for t in movs[c["id"]]]
     if invest:
         inicio = min(dia(t["date"]) for t in invest).isoformat()
         # o que já tinha descrição melhor (coletada no portal) continua com ela
@@ -307,7 +352,7 @@ def atualizar_xp(pluggy, contas, posicoes, eu):
                              "fonte": "pluggy"})
 
     gerar_painel.XP.write_text(json.dumps(xp, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"  XP: {len(novas)} posições · patrimônio R$ {xp['patrimonio']:.2f} · "
+    print(f"  XP: {len(xp['posicoes'])} posições · patrimônio R$ {xp['patrimonio']:.2f} · "
           f"{len(xp['envios_inter_para_xp'])} envios do Inter conciliados")
 
 

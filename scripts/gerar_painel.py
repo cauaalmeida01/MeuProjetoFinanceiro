@@ -31,6 +31,8 @@ INDICES = RAIZ / "dados" / "indices.json"
 MERCADO = RAIZ / "dados" / "mercado.json"
 SAUDE = RAIZ / "dados" / "saude.json"
 SAUDE_HISTORICO = RAIZ / "dados" / "saude_historico.json"
+PATRIMONIO_DIARIO = RAIZ / "dados" / "patrimonio_diario.json"
+PATRIMONIO = RAIZ / "dados" / "patrimonio.json"
 RADAR = RAIZ / "dados" / "radar_b3.json"
 BASE = RAIZ / "painel" / "base.html"
 SAIDA_JSON = RAIZ / "dados" / "transacoes.json"
@@ -306,6 +308,106 @@ def cotar_pelo_mercado(manuais, mercado, cdi):
     return saida
 
 
+def fim_do_mes(mes):
+    """'2026-02' -> '2026-02-28'."""
+    a, m = map(int, mes.split("-"))
+    prox = date(a + 1, 1, 1) if m == 12 else date(a, m + 1, 1)
+    return (prox - timedelta(days=1)).isoformat()
+
+
+def atualizar_diario(diario, hoje, inter, xp, historico=()):
+    """Uma foto por dia do patrimônio de cada banco (a última do dia vale).
+
+    Na primeira vez aproveita as fotos que a saúde dos dados já guardou (dados/saude_historico.json).
+    """
+    diario = dict(diario)
+    if not diario:
+        for f in historico:
+            diario[f["em"][:10]] = {"inter": f.get("inter"), "xp": f.get("xp")}
+    if inter is not None or xp is not None:
+        diario[hoje] = {"inter": inter, "xp": xp}
+    return dict(sorted(diario.items()))
+
+
+def serie_patrimonio(inv, xp, fora, tx, diario=None, hoje=None, cdi=None):
+    """Patrimônio dia a dia (Inter, XP e o que a Pluggy não cota) e o dinheiro que entrou ou saiu dele.
+
+    serie:  [[data, inter, xp, fora]], com o fim de cada mês do histórico e as fotos diárias
+            (a partir de diario_desde); em cada data vale o último valor conhecido de cada banco.
+    fluxos: [[data, valor]], aplicações (+) e resgates (-). Rendimento num período = variação - fluxos.
+            Inter: extrato. XP: Pix/TED conciliados com a data certa; o que faltar para fechar os aportes
+            líquidos que a XP informa no mês fica no último dia do mês.
+    cdi:    [[data, taxa do dia em %]] desde o começo da série, para comparar qualquer período com o CDI.
+    """
+    hoje = hoje or date.today().isoformat()
+    pontos = {"inter": {}, "xp": {}}
+    if inv:
+        meses = inv.get("mensal", [])
+        # o primeiro mês importado não fecha com o extrato (pode ser de antes dos resgates do fim do mês),
+        # por isso nem o painel do Inter calcula o rendimento dele: a série começa no mês seguinte
+        for m in meses[1:] if len(meses) > 2 else meses:
+            pontos["inter"][fim_do_mes(m["mes"])] = m["valor"]
+        if meses and inv.get("atualizado_em"):
+            pontos["inter"].pop(fim_do_mes(meses[-1]["mes"]), None)
+            pontos["inter"][min(inv["atualizado_em"][:10], hoje)] = inv.get("total", meses[-1]["valor"])
+    if xp:
+        mensal = xp.get("mensal", [])
+        for r, prox in zip(mensal, mensal[1:] + [None], strict=False):
+            # a XP fecha o mês no último dia útil: alinha com o Inter no último dia do mês. Se o mês seguinte
+            # diz de quanto partiu no fim deste, vale esse valor (a foto do portal pode ser de antes do fim do mês)
+            fim = min(fim_do_mes(r["data"][:7]), hoje)
+            pontos["xp"][fim] = prox["inicial"] if prox and prox.get("desde") == fim and "inicial" in prox else r["final"]
+        if xp.get("atualizado_em") and xp.get("patrimonio") is not None:
+            pontos["xp"][xp["atualizado_em"][:10]] = xp["patrimonio"]
+    for d, f in (diario or {}).items():
+        for banco in ("inter", "xp"):
+            if f.get(banco) is not None and pontos[banco]:
+                pontos[banco][d] = f[banco]
+
+    fluxos = defaultdict(float)
+    for t in tx:
+        if t[2] == "Investimentos" and t[7] != "XP":
+            fluxos[t[0]] += t[4] if t[3] == "aporte" else -t[4]
+    if xp:
+        datados = defaultdict(float)
+        for d, v in xp.get("envios_inter_para_xp", []):
+            datados[d] += v
+        for d, v in xp.get("retornos_xp_para_inter", []):
+            datados[d] -= v
+        for d, v in datados.items():
+            fluxos[d] += v
+        for r in xp.get("mensal", []):
+            resto = r["aportes_liquidos"] - sum(v for d, v in datados.items() if d[:7] == r["data"][:7])
+            if abs(resto) >= 0.01:
+                fluxos[min(fim_do_mes(r["data"][:7]), hoje)] += resto
+
+    def valor_fora(d):
+        total = 0.0
+        for f in fora or []:
+            comp = [p for p in f.get("comparativo") or [] if p[0] <= d]
+            if d >= hoje and f.get("valor") is not None:
+                total += f["valor"]
+            elif comp:
+                total += comp[-1][1]
+            else:
+                total += sum(t[4] if t[3] == "aporte" else -t[4] for t in tx if t[7] == f["produto"] and t[0] <= d)
+        return round(max(total, 0.0), 2)
+
+    def ultimo(banco, d):
+        antes = [v for dd, v in pontos[banco].items() if dd <= d]
+        return antes[-1] if antes else 0.0
+
+    for banco in pontos:
+        pontos[banco] = dict(sorted(pontos[banco].items()))
+    # começa quando todos os bancos com histórico já têm valor, para nenhum aparecer zerado
+    comeco = max((min(b) for b in pontos.values() if b), default=hoje)
+    datas = sorted({d for b in pontos.values() for d in b if comeco <= d <= hoje})
+    serie = [[d, round(ultimo("inter", d), 2), round(ultimo("xp", d), 2), valor_fora(d)] for d in datas]
+    inicio = min([serie[0][0]] + list(fluxos)) if serie else hoje
+    return {"serie": serie, "diario_desde": min(diario) if diario else None, "fluxos": [[d, round(v, 2)] for d, v in sorted(fluxos.items()) if abs(v) >= 0.01],
+            "cdi": [[d, t] for d, t in sorted((cdi or {}).items()) if d >= inicio]}
+
+
 def checar_saude(tx, caixa, mercado, agora=None):
     """Roda as checagens de saude_dados.py, guarda dados/saude.json e devolve o que vai para o painel."""
     agora = agora or datetime.now().astimezone()
@@ -316,13 +418,27 @@ def checar_saude(tx, caixa, mercado, agora=None):
                                                 (inter or {}).get("total"), (xp or {}).get("patrimonio"))
     ctx = saude_dados.Contexto(
         agora=agora, xp=xp, inter_inv=inter, caixa=caixa, mercado=mercado, indices=carregar_indices(),
-        pluggy=saude_dados.ler(PLUGGY), historico=historico[:-1] if historico else [],
+        pluggy=saude_dados.ler(PLUGGY), historico=historico[:-1] if historico else [], transacoes=tx,
         fluxo_inter=[(t[0], t[4] if t[3] == "aporte" else -t[4]) for t in tx
                      if t[2] == "Investimentos" and t[7] != "XP" and not fora_da_pluggy(t[7], cotados)])
     saude = saude_dados.resultado(saude_dados.rodar(ctx), saude_dados.ler(SAUDE), agora)
     SAUDE_HISTORICO.write_text(json.dumps(historico), encoding="utf-8")
     SAUDE.write_text(json.dumps(saude, ensure_ascii=False, indent=1), encoding="utf-8")
     return saude
+
+
+def montar_patrimonio(inv, xp, caixa, tx):
+    """Atualiza a foto diária, monta a série do gráfico de patrimônio e grava dados/patrimonio.json (lido pelo MCP)."""
+    hoje = date.today().isoformat()
+    diario = atualizar_diario(saude_dados.ler(PATRIMONIO_DIARIO, {}), hoje, (inv or {}).get("total"),
+                              (xp or {}).get("patrimonio"), saude_dados.ler(SAUDE_HISTORICO, []))
+    PATRIMONIO_DIARIO.write_text(json.dumps(diario), encoding="utf-8")
+    fora = (caixa or {}).get("fora", [])
+    pat = serie_patrimonio(inv, xp, fora, tx, diario, hoje, (carregar_indices() or {}).get("cdi"))
+    PATRIMONIO.write_text(json.dumps({**pat, "gerado_em": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                      "fora": [{k: v for k, v in f.items() if k != "comparativo"} for f in fora]},
+                                     ensure_ascii=False), encoding="utf-8")
+    return pat
 
 
 def ultima_sincronizacao():
@@ -486,6 +602,8 @@ def main():
     caixa = carregar_caixa(linhas, tipos, tx, manuais, produtos_cotados())
     tx = sorted(tx + carregar_ajustes(), key=lambda t: t[0])
     saude = checar_saude(tx, caixa, mercado)
+    inv_painel = carregar_inter_inv(tx)
+    patrimonio = montar_patrimonio(inv_painel, xp, caixa, tx)
 
     SAIDA_JSON.write_text(json.dumps(tx, ensure_ascii=False), encoding="utf-8")
     ind = carregar_indices()
@@ -495,7 +613,8 @@ def main():
     html = (montar_pagina()
             .replace("/*__DADOS__*/[]", json.dumps(tx, ensure_ascii=False))
             .replace("/*__XP__*/null", json.dumps(xp_painel, ensure_ascii=False))
-            .replace("/*__INTERINV__*/null", json.dumps(carregar_inter_inv(tx), ensure_ascii=False))
+            .replace("/*__INTERINV__*/null", json.dumps(inv_painel, ensure_ascii=False))
+            .replace("/*__PATRIMONIO__*/null", json.dumps(patrimonio))
             .replace("/*__SYNC__*/null", json.dumps(ultima_sincronizacao()))
             .replace("/*__CAIXA__*/null", json.dumps(caixa, ensure_ascii=False))
             .replace("/*__SAUDE__*/null", json.dumps(saude, ensure_ascii=False))

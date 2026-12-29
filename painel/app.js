@@ -3,6 +3,7 @@ const RAW=/*__DADOS__*/[];
 const XP=/*__XP__*/null;
 const INV=/*__INTERINV__*/null;
 const SYNC=/*__SYNC__*/null;
+const PATRIMONIO=/*__PATRIMONIO__*/null;  // série diária/mensal do patrimônio e aportes (gerar_painel.serie_patrimonio)
 const SAUDE=/*__SAUDE__*/null;  // alertas de saude_dados.py: número do painel que pode estar errado
 const CAIXA=/*__CAIXA__*/null;  // saldos das contas e saldo do Inter mês a mês, refeito pelo extrato
 const IND=/*__INDICES__*/null;
@@ -195,19 +196,7 @@ function drawCharts(){
     {label:'Aplicado',data:iv.map(d=>d.inv),backgroundColor:alpha(cinv,.6),maxBarThickness:18},
     {label:'Resgates',data:iv.map(d=>-d.res),backgroundColor:alpha(cwarn,.55),maxBarThickness:18}
   ]},options:o3});
-  // patrimônio somado (Inter + XP) mês a mês; o detalhe por banco fica no tooltip
-  if(INV||XP){
-    const xpM={};if(XP){XP.mensal.forEach(r=>xpM[r.data.slice(0,7)]=r.final);xpM[XP.atualizado_em.slice(0,7)]=XP.patrimonio}
-    const inM={};if(INV)INV.mensal.forEach(m=>inM[m.mes]=m.valor);
-    const ks=[...new Set([...Object.keys(xpM),...Object.keys(inM)])].sort(),ult=ks[ks.length-1];
-    const tot=k=>(inM[k]??0)+(xpM[k]??0)+(k===ult?foraTotal():0);
-    const o6=baseOpts();o6.scales.x.ticks={maxRotation:0,autoSkip:true,maxTicksLimit:8};o6.scales.y.beginAtZero=true;
-    o6.plugins.tooltip.callbacks.label=c=>' Total '+fmt(c.parsed.y);
-    o6.plugins.tooltip.callbacks.footer=it=>{const k=ks[it[0].dataIndex];return `Inter ${fmt(inM[k]??0)} · XP ${fmt(xpM[k]??0)}`+(k===ult&&FORA.length?` · Tesouro/cripto ${fmt(foraTotal())}`:'')};
-    charts.t=new Chart($('c-total'),{type:'line',data:{labels:ks.map(k=>mesAno(k+'-01')),datasets:[
-      {label:'Patrimônio',data:ks.map(tot),borderColor:cinv,backgroundColor:alpha(cinv,.12),fill:true,tension:.3,pointRadius:2,borderWidth:2}
-    ]},options:o6});
-  }
+  drawPatrimonio();
   if(CRIPTO&&$('c-cripto')){
     const cc=CRIPTO.comparativo,o8=baseOpts();o8.scales.x.ticks={maxRotation:0,autoSkip:true,maxTicksLimit:8};
     o8.plugins.legend={display:true,labels:{boxWidth:10,usePointStyle:true}};o8.plugins.tooltip.callbacks.label=c=>` ${c.dataset.label}: ${fmt(c.parsed.y)}`;
@@ -251,6 +240,114 @@ function drawCharts(){
     }
   }
 }
+
+/* ---------- evolução do patrimônio (filtro de período, estilo home broker) ---------- */
+const lsGet=(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let PAT_P=lsGet('lc-pat-per','1a'),PAT_V=lsGet('lc-pat-ver','total'),PAT_APL=lsGet('lc-pat-apl','0')==='1';
+const DIA=864e5,tsd=d=>Date.parse(d+'T12:00:00Z'),isoD=t=>new Date(t).toISOString().slice(0,10);
+const PAT_NOMES={'7d':'em 7 dias','30d':'em 30 dias','6m':'em 6 meses','ytd':'no ano','1a':'em 1 ano','2a':'em 2 anos','tudo':'desde o início'};
+function patSerie(){
+  return (PATRIMONIO&&PATRIMONIO.serie||[]).map(([d,inter,xp,fora])=>({d,t:tsd(d),inter,xp,fora,v:inter+xp+fora}));
+}
+function patInicio(p,fim){
+  if(p==='tudo')return null;
+  if(p==='ytd')return (+fim.slice(0,4)-1)+'-12-31';
+  const d=new Date(tsd(fim));
+  if(p==='7d')d.setUTCDate(d.getUTCDate()-7);else if(p==='30d')d.setUTCDate(d.getUTCDate()-30);
+  else if(p==='6m')d.setUTCMonth(d.getUTCMonth()-6);else d.setUTCFullYear(d.getUTCFullYear()-(p==='2a'?2:1));
+  return isoD(d.getTime());
+}
+// Rendimento do período = variação − (aplicações − resgates). O % é o Dietz modificado:
+// cada aporte pesa pelo tempo que ficou investido dentro do período.
+function patMetricas(S,p){
+  const fim=S[S.length-1],ini=patInicio(p,fim.d),FL=PATRIMONIO.fluxos||[];
+  let base=ini?S.filter(x=>x.d<=ini).pop():null;
+  const exata=!ini||(base&&base.d===ini);
+  if(ini&&!base)base=S[0];
+  // "desde o início": parte de zero, antes do primeiro aporte
+  const b0=base||{d:isoD(Math.min(S[0].t,...FL.map(f=>tsd(f[0])))-DIA),v:0};
+  const t0=tsd(b0.d),T=Math.max(fim.t-t0,DIA),fl=FL.filter(f=>f[0]>b0.d&&f[0]<=fim.d);
+  const aportes=fl.reduce((x,f)=>x+f[1],0),rend=fim.v-b0.v-aportes;
+  const peso=fl.reduce((x,f)=>x+f[1]*(fim.t-tsd(f[0]))/T,0),den=b0.v+peso;
+  let cdi=null;
+  if(PATRIMONIO.cdi&&PATRIMONIO.cdi.length&&PATRIMONIO.cdi[0][0]<=isoD(t0+5*DIA)){
+    cdi=(PATRIMONIO.cdi.filter(c=>c[0]>b0.d&&c[0]<=fim.d).reduce((f,c)=>f*(1+c[1]/100),1)-1)*100}
+  const pts=S.filter(x=>x.d>=(base?base.d:''));
+  // linha do aplicado: degrau no dia de cada aporte ou resgate
+  let ac=b0.v+FL.filter(f=>f[0]>b0.d&&f[0]<=pts[0].d).reduce((a,f)=>a+f[1],0);
+  const aplic=[{x:pts[0].t,y:ac}];
+  for(const f of fl.filter(f=>f[0]>pts[0].d)){ac+=f[1];aplic.push({x:tsd(f[0]),y:ac})}
+  aplic.push({x:fim.t,y:ac});
+  const aplicAte=d=>b0.v+FL.filter(f=>f[0]>b0.d&&f[0]<=d).reduce((a,f)=>a+f[1],0);
+  return {fim,b0,base,ini,exata,aportes,rend,variacao:fim.v-b0.v,pct:den>0?rend/den*100:null,den,cdi,pts,aplic,aplicAte};
+}
+function drawPatrimonio(){
+  const sec=$('pat-sec');if(!sec)return;
+  const S=patSerie();
+  if(S.length<2){sec.hidden=true;return}
+  sec.hidden=false;
+  if(charts.t){charts.t.destroy();delete charts.t}
+  $('pat-per').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===PAT_P));
+  $('pat-ver').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===PAT_V));
+  $('pat-apl').checked=PAT_APL;$('pat-apl').disabled=PAT_V!=='total';
+  const M=patMetricas(S,PAT_P),{fim,pts}=M,up=M.rend>=0,cor=css(up?'--in':'--out'),nome=PAT_NOMES[PAT_P];
+  const desde=M.base?dmY(M.base.d):dmY(M.b0.d);
+  $('pat-quando').textContent=`Patrimônio investido em ${dmY(fim.d)}`;
+  $('pat-total').textContent=fmt(fim.v);
+  $('pat-var').innerHTML=`<span class="${cl(M.rend)}">${sgn(M.rend)}${M.pct==null?'':` (${M.pct>=0?'+':''}${pctN(M.pct)})`}</span><small>de rendimento ${nome}</small>`;
+  const cdiR=M.cdi==null?null:M.den*M.cdi/100;
+  $('pat-stats').innerHTML=[
+    ['Rendimento '+nome,`<b class="${cl(M.rend)}">${sgn(M.rend)}</b>`,M.pct==null?'—':`${M.pct>=0?'+':''}${pctN(M.pct)} no período`+(M.cdi>0&&M.pct>0?` · ${pctN(M.pct/M.cdi*100,0)} do CDI`:M.cdi>0?` · CDI ${pctN(M.cdi)}`:'')],
+    ['Aportes líquidos',`<b>${sgn(M.aportes)}</b>`,'Aplicado menos resgatado: não conta como ganho'],
+    ['Variação do patrimônio',`<b>${sgn(M.variacao)}</b>`,`De ${fmt(M.b0.v)} (${desde}) para ${fmt(fim.v)}`],
+    ['Se estivesse no CDI',cdiR==null?'<b>—</b>':`<b>${sgn(cdiR)}</b>`,M.cdi==null?'Sem CDI para esse período':`CDI ${pctN(M.cdi)} no período, com os mesmos aportes`]
+  ].map(([l,v,s])=>`<div class="st"><span class="eyebrow">${l}</span>${v}<span>${s}</span></div>`).join('');
+  const span=fim.t-pts[0].t,curto=span<=70*DIA,n=pts.length;
+  const fmtX=t=>{const d=isoD(t);return curto?dmY(d).slice(0,5):mesAno(d)};
+  const raio=c=>c.dataIndex===n-1?4:(n>45?0:2);
+  const o=baseOpts();
+  o.interaction={mode:'index',intersect:false};
+  o.scales.x={type:'linear',min:pts[0].t,max:fim.t,grid:{display:false},border:{color:css('--line')},
+    ticks:{maxTicksLimit:curto?8:7,maxRotation:0,callback:fmtX}};
+  o.scales.y.grace='8%';o.scales.y.beginAtZero=false;
+  o.layout={padding:{top:24,right:4}};
+  o.plugins.tooltip.mode='index';o.plugins.tooltip.intersect=false;
+  o.plugins.tooltip.callbacks.title=it=>dmY(pts[it[0].dataIndex].d);
+  o.plugins.tooltip.callbacks.label=c=>` ${c.dataset.label}: ${fmt(c.parsed.y)}`;
+  o.plugins.tooltip.filter=i=>i.dataset.label!=='Aplicado';
+  o.plugins.tooltip.callbacks.footer=it=>{if(PAT_V!=='total')return '';const x=pts[it[0].dataIndex];
+    return [`Inter ${fmt(x.inter)} · XP ${fmt(x.xp)}`+(x.fora?` · cripto/Tesouro ${fmt(x.fora)}`:''),
+      ...(PAT_APL?[`Aplicado até aqui ${fmt(M.aplicAte(x.d))}`]:[])]};
+  const xy=f=>pts.map((x,i)=>({x:x.t,y:f(x,i)}));
+  let ds;
+  if(PAT_V==='total'){
+    const fundo=c=>{const a=c.chart.chartArea;if(!a)return alpha(cor,.12);const g=c.chart.ctx.createLinearGradient(0,a.top,0,a.bottom);
+      g.addColorStop(0,alpha(cor,.28));g.addColorStop(1,alpha(cor,.02));return g};
+    ds=[{label:'Patrimônio',data:xy(x=>x.v),borderColor:cor,backgroundColor:fundo,fill:true,tension:.25,borderWidth:2,pointRadius:raio,pointBackgroundColor:cor,pointHoverRadius:4}];
+    if(PAT_APL)ds.push({label:'Aplicado',data:M.aplic,borderColor:css('--muted'),borderDash:[5,4],borderWidth:1.5,pointRadius:0,pointHoverRadius:0,fill:false,stepped:'after'});
+  }else{
+    const ln=(label,f,c)=>({label,data:xy(f),borderColor:c,backgroundColor:c,tension:.25,borderWidth:2,pointRadius:raio,pointHoverRadius:4,fill:false});
+    ds=[ln('Inter',x=>x.inter,css('--inv')),ln('XP',x=>x.xp,css('--accent'))];
+    if(pts.some(x=>x.fora))ds.push(ln('Cripto/Tesouro',x=>x.fora,css('--warn')));
+    o.plugins.legend={display:true,labels:{boxWidth:10,usePointStyle:true}};
+  }
+  // etiqueta com o valor de hoje na ponta da linha
+  const etiqueta={id:'etiqueta',afterDatasetsDraw(c){if(PAT_V!=='total')return;const m=c.getDatasetMeta(0),pt=m.data[m.data.length-1];if(!pt)return;
+    const g=c.ctx,txt=fmt(fim.v);g.save();g.font=`600 11px ${css('--f-mono')}`;const w=g.measureText(txt).width+14,h=20;
+    let x=Math.min(pt.x-w/2,c.chartArea.right-w),y=pt.y-h-8;if(y<c.chartArea.top-20)y=pt.y+8;
+    g.fillStyle=cor;g.beginPath();g.roundRect(x,y,w,h,10);g.fill();g.fillStyle=css('--surface');g.textBaseline='middle';g.fillText(txt,x+7,y+h/2+.5);g.restore()}};
+  charts.t=new Chart($('c-total'),{type:'line',data:{datasets:ds},options:o,plugins:[etiqueta]});
+  const diario=PATRIMONIO.diario_desde;
+  $('pat-note').textContent='Rendimento = variação do patrimônio menos o que você aplicou e resgatou no período, então aporte não conta como valorização. '+
+    'O % pesa cada aporte pelo tempo que ficou investido (método de Dietz modificado). '+
+    (M.ini&&!M.exata?`Não há foto exata de ${dmY(M.ini)}: a comparação parte da mais próxima antes, ${desde}. `:'')+
+    (diario?`Um ponto por dia desde ${dmY(diario)}; antes disso, um por mês.`:'Um ponto por mês.')+
+    (pts.some(x=>x.fora)?' Cripto pela cotação da CoinGecko.':'');
+}
+$('pat-per').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;PAT_P=b.dataset.p;lsSet('lc-pat-per',PAT_P);drawPatrimonio()});
+$('pat-ver').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;PAT_V=b.dataset.v;lsSet('lc-pat-ver',PAT_V);drawPatrimonio()});
+$('pat-apl').addEventListener('change',e=>{PAT_APL=e.target.checked;lsSet('lc-pat-apl',PAT_APL?'1':'0');drawPatrimonio()});
 
 /* ---------- pizza ---------- */
 let CV='bar';try{CV=localStorage.getItem('lc-catview')||'bar'}catch(e){}
@@ -422,7 +519,7 @@ function drawInv(){
   $('xp-total').textContent=fmt(tot)+' investidos';
   $('xp-pos').innerHTML=Object.entries(grupos).map(([c,ps])=>{const v=ps.reduce((x,p)=>x+p.valor,0);
     return `<div class="xp-cls"><header><span>${c}</span><span class="num">${fmt(v)} · ${pct(v/tot)}</span></header>`+ps.map(p=>{const r=p.aplicado==null?null:p.valor-p.aplicado;
-      return `<div class="xp-a"><span class="nm">${esc(p.ativo)}</span><span class="num">${fmt(p.valor)}</span><span class="in2">${esc(p.sub)} · ${esc(p.info)}</span><span class="rs num ${r==null?'':cl(r)}">${r==null?'preço médio não informado':`${sgn(r)} (${pctN(r/p.aplicado*100)})`}</span><span class="bar"><span style="width:${p.valor/tot*100}%"></span></span></div>`}).join('')+'</div>'}).join('');
+      return `<div class="xp-a"><span class="nm">${esc(p.ativo)}</span><span class="num">${fmt(p.valor)}</span><span class="in2">${esc(p.sub)} · ${esc(p.info)}${p.sem_atualizacao?` · valor de ${dmY(p.sem_atualizacao)}: a XP parou de informar`:''}</span><span class="rs num ${r==null?'':cl(r)}">${r==null?'preço médio não informado':`${sgn(r)} (${pctN(r/p.aplicado*100)})`}</span><span class="bar"><span style="width:${p.valor/tot*100}%"></span></span></div>`}).join('')+'</div>'}).join('');
   $('inv-note').textContent='Os valores da XP vêm do portal deles: patrimônio a mercado, rendimento já descontado de taxas e % do CDI calculado pela XP até 28/10/2026; nos meses seguintes, o % do CDI é calculado aqui com o CDI do Banco Central. Os Pix do Inter para o seu nome só contam como envio para a XP quando aparecem no extrato de lá; os outros ficam como "Entre suas contas".';
   $('src-xp').textContent=`Posição e lançamentos de ${dmY(XP.atualizado_em)} · ${xm.length} meses de evolução · rentabilidade e % do CDI até ${dmY(XP.performance_em||XP.atualizado_em)}.`;
 }

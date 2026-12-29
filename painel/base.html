@@ -154,19 +154,34 @@
 <div data-sub="carteira">
   <section class="hero" id="inv-hero" aria-label="Resumo da carteira"></section>
 
-  <div class="grid2b">
-    <section class="panel">
-      <div class="panel-head"><h2>Onde está seu dinheiro</h2><span class="hint">Clique numa classe para filtrar os ativos</span></div>
-      <div class="aloc">
-        <div class="chart aloc-c"><canvas id="c-aloc" aria-label="Divisão da carteira por classe de ativo"></canvas></div>
-        <div class="aloc-l" id="aloc-l"></div>
+  <section class="panel pat" id="pat-sec">
+    <div class="panel-head">
+      <h2>Evolução do patrimônio</h2>
+      <div class="seg pat-per" id="pat-per" role="group" aria-label="Período do gráfico">
+        <button type="button" data-p="7d">7D</button><button type="button" data-p="30d">30D</button><button type="button" data-p="6m">6M</button><button type="button" data-p="ytd">No ano</button><button type="button" data-p="1a">1A</button><button type="button" data-p="2a">2A</button><button type="button" data-p="tudo">Tudo</button>
       </div>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>Patrimônio investido mês a mês</h2><span class="hint">Inter e XP somados</span></div>
-      <div class="chart"><canvas id="c-total" aria-label="Patrimônio investido somado por mês"></canvas></div>
-    </section>
-  </div>
+    </div>
+    <div class="pat-top">
+      <div class="pat-val"><span class="eyebrow" id="pat-quando">Patrimônio investido</span><b class="num" id="pat-total"></b><span class="pat-var" id="pat-var"></span></div>
+      <div class="pat-opc">
+        <div class="seg" id="pat-ver" role="group" aria-label="O que mostrar no gráfico">
+          <button type="button" data-v="total">Total</button><button type="button" data-v="bancos">Por banco</button>
+        </div>
+        <label class="pat-chk"><input type="checkbox" id="pat-apl"> Linha do que você aplicou</label>
+      </div>
+    </div>
+    <div class="xp-stats pat-stats" id="pat-stats"></div>
+    <div class="chart pat-c"><canvas id="c-total" aria-label="Evolução do patrimônio investido no período escolhido"></canvas></div>
+    <p class="note" id="pat-note"></p>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Onde está seu dinheiro</h2><span class="hint">Clique numa classe para filtrar os ativos</span></div>
+    <div class="aloc">
+      <div class="chart aloc-c"><canvas id="c-aloc" aria-label="Divisão da carteira por classe de ativo"></canvas></div>
+      <div class="aloc-l" id="aloc-l"></div>
+    </div>
+  </section>
 
   <section class="panel">
     <div class="panel-head">

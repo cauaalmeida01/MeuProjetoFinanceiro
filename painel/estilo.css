@@ -265,7 +265,7 @@ dialog.rel::backdrop{background:rgb(0 0 0 / .45)}
 .aloc{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:18px;align-items:center}
 @media (max-width:520px){.aloc{grid-template-columns:minmax(0,1fr)}}
 .aloc-c.chart{height:200px}
-.aloc-l{display:grid;gap:4px}
+.aloc-l{display:grid;gap:4px 12px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
 .al{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:2px 10px;align-items:center;background:none;border:0;border-radius:8px;padding:6px 8px;text-align:left;color:inherit;font:inherit;cursor:pointer}
 .al:hover{background:var(--surface-2)}
 .al.off{opacity:.4}
@@ -302,3 +302,18 @@ table.ativos td{vertical-align:middle}
 .sd-a b{font-weight:600}
 .sd-a p{grid-column:2;margin:0;font-size:.85rem;color:var(--muted)}
 .sd-push{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.8rem;color:var(--muted)}
+
+/* evolução do patrimônio com filtro de período */
+.pat .panel-head{flex-wrap:wrap;gap:10px}
+.pat-per button{padding:6px 11px;font-variant-numeric:tabular-nums}
+.pat-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;margin:2px 0 14px}
+.pat-val{display:grid;gap:2px}
+.pat-val b{font-size:1.9rem;font-weight:500;letter-spacing:-.02em}
+.pat-var{font-family:var(--f-mono);font-variant-numeric:tabular-nums;font-size:.92rem;font-weight:500}
+.pat-var small{font-family:var(--f-body);font-weight:400;color:var(--muted);font-size:.8rem;margin-left:4px}
+.pat-opc{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.pat-chk{display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--muted);cursor:pointer}
+.pat-stats{margin-bottom:12px}
+.pat-stats .st b.pos,.pat-stats .st b.neg{font-weight:600}
+.pat-c.chart{height:320px}
+@media (max-width:520px){.pat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pat-stats .st span:last-child{font-size:.72rem}.pat-stats .st b{font-size:1rem}.pat-c.chart{height:250px}.pat-per button{padding:6px 8px;font-size:.8rem}.pat-val b{font-size:1.5rem}}

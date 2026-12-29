@@ -85,6 +85,8 @@ scripts/ligar_painel.sh      deixa o servidor sempre ligado no Mac e cria o app 
 scripts/agendar_sincronizacao.sh liga/desliga a sincronização automática no Mac
 scripts/sugerir_categorias.py sugere categorias para o que está em Outros (Naive Bayes local)
 scripts/gerar_demo.py        gera a demonstração pública (docs/) com dados fictícios
+scripts/consultas.py         perguntas prontas sobre as finanças, só de leitura (base do MCP)
+scripts/mcp_painel.py        servidor MCP: deixa o Claude consultar o painel
 tests/                       testes automatizados (pytest)
 .claude/skills/analisar-acao skill /analisar-acao TICKER (relatório de pesquisa em português)
 painel/base.html            estrutura da página, sem dados
@@ -98,6 +100,8 @@ dados/                      NÃO vai para o GitHub
   xp.json                   posição, evolução mensal e conciliação da XP
   inter_invest.json         posição e evolução mensal dos investimentos do Inter
   transacoes.json           gerado
+  patrimonio.json           gerado: patrimônio dia a dia, aportes e CDI (gráfico e MCP)
+  patrimonio_diario.json    uma foto por dia do patrimônio de cada banco
 painel/index.html           gerado, com seus dados (NÃO vai para o GitHub)
 ```
 
@@ -206,6 +210,27 @@ python3 scripts/radar_b3.py                           # atualizar agora
 As cotações e os proventos vêm do Yahoo Finance. Os indicadores (P/L, P/VP, ROE, margem e dívida líquida) vêm do [Fundamentus](https://www.fundamentus.com.br). Nenhum dos dois precisa de chave. Da [brapi.dev](https://brapi.dev) vêm o setor e a descrição da empresa, com o `BRAPI_TOKEN` no `.env`. O plano grátis dela não libera os indicadores.
 
 Com o Claude Code aberto nesta pasta, `/analisar-acao PETR4` monta um relatório de pesquisa em `dados/relatorios/`, com números, comparação com o setor, notícias, pontos a favor e contra e riscos. Não traz veredito de compra ou venda.
+
+## Perguntar ao Claude sobre as finanças (MCP)
+
+`scripts/mcp_painel.py` é um servidor [MCP](https://modelcontextprotocol.io) que deixa o Claude Code (ou o Claude Desktop) consultar o painel. Ele roda no seu Mac e fala com o Claude pela própria máquina (stdio), sem abrir porta. Todas as ferramentas só leem o que o painel já calculou e devolvem resumos, não o banco inteiro:
+
+| Ferramenta | Responde |
+|---|---|
+| `resumo_periodo` | entradas, saídas, sobra e investimentos de um período, com o período anterior |
+| `gastos_por_categoria` | ranking das categorias com a média dos 12 meses anteriores |
+| `buscar_transacoes` | lançamentos por texto, categoria, data, tipo e valor (até 100) |
+| `carteira` | posições do Inter e da XP, ganho e divisão por classe |
+| `rendimento_patrimonio` | quanto rendeu num período (7d a tudo), sem contar aportes, contra o CDI |
+| `saude_dos_dados` | alertas das checagens automáticas |
+| `projecao` | quanto tempo até uma meta, ou quanto terá em N meses, com aporte mensal |
+
+```bash
+.venv/bin/pip install "mcp>=2.4"
+claude mcp add painel-financeiro -- "$PWD/.venv/bin/python" "$PWD/scripts/mcp_painel.py"
+```
+
+Para uma ferramenta nova: escreva a função em `scripts/consultas.py` e registre em `scripts/mcp_painel.py` com `@ferramenta`.
 
 ## Atualizar à mão
 

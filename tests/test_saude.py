@@ -41,7 +41,26 @@ def test_checagem_que_quebra_vira_alerta_e_nao_derruba_as_outras(monkeypatch):
 def test_aplicacao_que_sumiu():
     xp = {"posicoes": [{"ativo": "CDB Banco XP out/2027", "valor": 1012.45, "sem_atualizacao": "2026-11-24"}, {"ativo": "PETR4", "valor": 1}]}
     (a,) = sd._aplicacao_sumiu(ctx(xp=xp))
-    assert a.id == "aplicacao-sumiu:CDB Banco XP out/2027" and "R$" not in a.titulo and "24/11/2026" in a.detalhe
+    assert a.id == "aplicacao-sumiu:xp" and a.titulo == "A XP parou de informar CDB Banco XP out/2027"
+    assert "R$" not in a.titulo and "24/11/2026" in a.detalhe
+
+
+def test_varias_aplicacoes_sumidas_viram_um_alerta_so():
+    xp = {"posicoes": [{"ativo": n, "valor": 10.0, "sem_atualizacao": "2026-12-29"} for n in ("PETR4", "BBAS3", "ITUB4")]}
+    (a,) = sd._aplicacao_sumiu(ctx(xp=xp))
+    assert a.titulo == "A XP parou de informar 3 aplicações"
+    assert "PETR4, BBAS3, ITUB4" in a.detalhe and "R$ 30,00" in a.detalhe
+
+
+def test_compra_em_processamento_so_avisa_depois_de_dois_dias():
+    def xp(data):
+        return {"posicoes": [{"ativo": "Tesouro Direto comprado em", "classe": "Tesouro Direto", "valor": 566.56, "em_processamento": data}]}
+    assert sd._compra_em_processamento(ctx(xp=xp("2026-12-13"))) == []
+    (a,) = sd._compra_em_processamento(ctx(xp=xp("2026-12-11")))
+    assert a.titulo == "Compra de 11/12/2026 ainda não aparece na XP" and "R$" not in a.titulo
+    # o valor do título em processamento não conta como "dois títulos com o mesmo valor"
+    dois = {"posicoes": xp("2026-12-13")["posicoes"] + [{"ativo": "LTN", "classe": "Tesouro Direto", "valor": 566.56}]}
+    assert sd._valor_repetido(ctx(xp=dois)) == []
 
 
 def test_queda_sem_resgate_avisa_e_com_resgate_nao():
@@ -105,7 +124,7 @@ def test_desde_continua_o_da_primeira_vez():
 def test_gerar_painel_grava_saude_e_historico():
     gp.XP.write_text(json.dumps({"patrimonio": 100.0, "posicoes": [{"ativo": "CDB", "valor": 100.0, "sem_atualizacao": "2026-12-01"}]}), encoding="utf-8")
     saude = gp.checar_saude([], None, None, AGORA)
-    assert [a["id"] for a in saude["alertas"]] == ["aplicacao-sumiu:CDB"]
+    assert [a["id"] for a in saude["alertas"]] == ["aplicacao-sumiu:xp"]
     assert json.loads(gp.SAUDE.read_text(encoding="utf-8")) == saude
     assert json.loads(gp.SAUDE_HISTORICO.read_text(encoding="utf-8"))[0]["xp"] == 100.0
 
@@ -131,3 +150,25 @@ def test_mensagem_sem_valores():
 ])
 def test_so_servicos_de_push_conhecidos(endpoint, ok):
     assert npush.endereco_valido(endpoint) is ok
+
+
+def saida(d, valor, cat="Alimentação", desc="Restaurante"):
+    return [d, desc, cat, "saida", valor, "Compra no débito", "Inter", "", ""]
+
+
+def test_gasto_fora_do_padrao():
+    normal = [saida(f"2026-{m:02d}-10", v) for m in range(1, 12) for v in (40.0, 55.0)]  # 22 gastos de 40 a 55
+    tx = normal + [saida("2026-12-12", 260.0, desc="Churrascaria"), saida("2026-12-13", 90.0)]
+    (a,) = sd._gasto_fora_do_padrao(ctx(transacoes=tx))
+    assert a.id == "gasto-fora-do-padrao:2026-12-12|Churrascaria|260.00" and a.titulo == "Gasto fora do padrão em Alimentação"
+    assert "R$" not in a.titulo and "R$ 260,00" in a.detalhe
+
+
+def test_gasto_alto_fora_da_semana_categoria_pequena_e_investimento_nao_alertam():
+    normal = [saida(f"2026-{m:02d}-10", 50.0) for m in range(1, 12)]
+    assert sd._gasto_fora_do_padrao(ctx(transacoes=normal + [saida("2026-11-01", 900.0)])) == []  # mais de 7 dias
+    assert sd._gasto_fora_do_padrao(ctx(transacoes=[saida("2026-12-12", 900.0, cat="Saúde"), saida("2026-06-01", 50.0, cat="Saúde")])) == []
+    assert sd._gasto_fora_do_padrao(ctx(transacoes=normal + [saida("2026-12-12", 900.0, cat="Investimentos")])) == []
+    # gasto pequeno nunca alerta, mesmo sendo várias vezes o normal
+    baratos = [saida(f"2026-{m:02d}-10", 5.0, cat="Transporte") for m in range(1, 12)]
+    assert sd._gasto_fora_do_padrao(ctx(transacoes=baratos + [saida("2026-12-12", 120.0, cat="Transporte")])) == []

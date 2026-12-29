@@ -149,7 +149,7 @@ def carteira():
     xp = json.loads(XP.read_text(encoding="utf-8"))
     pos = {}
     for p in xp["posicoes"]:
-        if p["classe"] != "Ações":
+        if p["classe"] != "Ações" or p.get("em_processamento"):
             continue
         qtd = re.match(r"(\d+)", p.get("info", ""))
         pos[p["ativo"]] = {"quantidade": int(qtd.group(1)) if qtd else None, "aplicado": p.get("aplicado"),

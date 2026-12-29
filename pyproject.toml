@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+mcp = ["mcp>=2.4"]
+push = ["pywebpush==2.0.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

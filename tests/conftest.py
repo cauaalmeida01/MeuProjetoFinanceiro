@@ -2,6 +2,7 @@
 import urllib.request
 
 import base_dados
+import consultas
 import pytest
 
 import gerar_demo
@@ -31,11 +32,15 @@ def isolar(tmp_path, monkeypatch):
         "MERCADO": dados / "mercado.json",
         "SAUDE": dados / "saude.json",
         "SAUDE_HISTORICO": dados / "saude_historico.json",
+        "PATRIMONIO": dados / "patrimonio.json",
+        "PATRIMONIO_DIARIO": dados / "patrimonio_diario.json",
         "SAIDA_HTML": tmp_path / "painel" / "index.html",
     }.items():
         monkeypatch.setattr(gerar_painel, nome, arquivo)
 
     monkeypatch.setattr(base_dados, "ARQUIVO", dados / "financas.db")
+    for nome in ("TRANSACOES", "PATRIMONIO", "XP", "INTER_INV", "SAUDE", "PLUGGY"):
+        monkeypatch.setattr(consultas, nome, dados / getattr(consultas, nome).name)
     monkeypatch.setattr(indices_bcb, "INDICES", dados / "indices.json")
     monkeypatch.setattr(sincronizar_pluggy, "RAIZ", tmp_path)
     monkeypatch.setattr(sincronizar_pluggy, "ENV", tmp_path / ".env")

@@ -564,3 +564,43 @@ def test_xp_usa_as_compras_da_pluggy_quando_a_quantidade_bate():
     movs = {"digital": [], "invest": [], "op:b1": [op("BUY", 8, 20, "2026-07-16"), op("BUY", 3, 14.59, "2026-11-18")]}
     p = next(x for x in rodar_xp(movimentos=movs, posicoes=[bbas], dados=base_xp())["posicoes"] if x["ativo"] == "BBAS3")
     assert (p["aplicado"], p["info"]) == (203.77, "11 ações · PM R$ 18,52")
+
+
+TESOURO_VELHO = {"classe": "Tesouro Direto", "sub": "Selic", "ativo": "LFT mar/2029", "valor": 200.0, "aplicado": 150.0}
+
+
+def lft(valor=200.0, aplicado=150.0):
+    return {"type": "FIXED_INCOME", "subtype": "TREASURY", "name": "LFT", "rateType": "SELIC", "amount": valor, "amountOriginal": aplicado,
+            "dueDate": "2029-03-01T03:00:00.000Z"}
+
+
+def compra(valor=566.56, quando="2026-12-29T12:00:00.000Z"):
+    return {"digital": [], "invest": [mov("COMPRA TESOURO DIRETO CLIENTES", -valor, quando)]}
+
+
+def test_compra_que_ainda_nao_virou_posicao_conta_pelo_valor_pago(monkeypatch):
+    monkeypatch.setattr(s, "date", type("D", (s.date,), {"today": staticmethod(lambda: s.date(2026, 12, 29))}))
+    xp = rodar_xp(movimentos=compra(), posicoes=[lft()], dados=base_xp(posicoes=[TESOURO_VELHO], compras_conferidas=[]))
+    pend = next(p for p in xp["posicoes"] if p.get("em_processamento"))
+    assert (pend["ativo"], pend["classe"], pend["valor"]) == ("Tesouro Direto comprado em 29/12", "Tesouro Direto", 566.56)
+    assert xp["patrimonio"] == round(200 + 566.56 + 4.83, 2)
+    # sincronização seguinte, ainda sem o título: continua uma só
+    xp = rodar_xp(movimentos=compra(), posicoes=[lft()])
+    assert sum(1 for p in xp["posicoes"] if p.get("em_processamento")) == 1
+    # o título chegou (aplicado subiu o valor da compra): sai o provisório e não volta mais
+    xp = rodar_xp(movimentos=compra(), posicoes=[lft(), {**lft(570.0, 566.56), "name": "LTN", "rateType": "PRE"}])
+    assert not any(p.get("em_processamento") for p in xp["posicoes"])
+    assert xp["compras_pendentes"] == [] and xp["compras_conferidas"] == [["2026-12-29", 566.56]]
+    assert not any(p.get("em_processamento") for p in rodar_xp(movimentos=compra(), posicoes=[lft()])["posicoes"])
+
+
+def test_compra_que_chega_na_mesma_sincronizacao_nao_duplica(monkeypatch):
+    monkeypatch.setattr(s, "date", type("D", (s.date,), {"today": staticmethod(lambda: s.date(2026, 12, 29))}))
+    xp = rodar_xp(movimentos=compra(150.0), posicoes=[lft(350.0, 300.0)], dados=base_xp(posicoes=[TESOURO_VELHO], compras_conferidas=[]))
+    assert not any(p.get("em_processamento") for p in xp["posicoes"]) and xp["patrimonio"] == round(350 + 4.83, 2)
+
+
+def test_primeira_vez_ignora_compras_antigas(monkeypatch):
+    monkeypatch.setattr(s, "date", type("D", (s.date,), {"today": staticmethod(lambda: s.date(2026, 12, 29))}))
+    xp = rodar_xp(movimentos=compra(quando="2026-12-22T12:00:00.000Z"), posicoes=[lft()], dados=base_xp(posicoes=[TESOURO_VELHO]))
+    assert not any(p.get("em_processamento") for p in xp["posicoes"])

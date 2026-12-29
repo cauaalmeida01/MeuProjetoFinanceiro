@@ -21,12 +21,20 @@ Regras:
 - Uma checagem que quebrar vira um alerta "A checagem X falhou", sem derrubar as outras.
 """
 import json
+import statistics
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 
 NIVEIS = ("erro", "atencao")  # erro: número certamente errado; atencao: pode estar errado
 JANELA_QUEDA = 7  # dias olhados para trás na checagem de queda do patrimônio
 QUEDA_MAXIMA = 0.10
+DIAS_COMPRA = 2  # dias que uma compra pode ficar sem virar posição antes de avisar
+# gasto fora do padrão: calibrado no histórico real (dez/2026) para dar ~1 aviso a cada 2 meses
+OUTLIER_DIAS = 7          # olha as saídas da última semana
+OUTLIER_DESVIOS = 6       # acima de mediana + 6 desvios robustos (MAD × 1,4826) da categoria
+OUTLIER_VEZES = 4         # e acima de 4× a mediana da categoria
+OUTLIER_PISO = 150.0      # e acima deste valor (gasto pequeno nunca alerta)
+OUTLIER_MINIMO = 8        # categorias com menos saídas que isso no último ano ficam de fora
 
 
 @dataclass(frozen=True)
@@ -54,6 +62,7 @@ class Contexto:
     caixa: dict | None = None          # o mesmo CAIXA do painel
     fluxo_inter: list = field(default_factory=list)  # [(data, valor)]: + aplicação, − resgate no Inter
     historico: list = field(default_factory=list)    # [{"em", "inter", "xp"}] das gerações anteriores
+    transacoes: list = field(default_factory=list)   # as do painel: [data, descrição, categoria, tipo, valor, ...]
 
     @property
     def hoje(self):
@@ -96,10 +105,31 @@ def dias_desde(iso, hoje):
 
 @checagem("aplicacao-sumiu", "Aplicação que sumiu do Open Finance sem resgate")
 def _aplicacao_sumiu(ctx):
-    return [Alerta("aplicacao-sumiu", p["ativo"], "atencao", f"A XP parou de informar {p['ativo']}",
+    """Um alerta só, mesmo que várias somam juntas: costuma ser uma falha só da XP."""
+    sumidas = [p for p in (ctx.xp or {}).get("posicoes", []) if p.get("sem_atualizacao")]
+    if not sumidas:
+        return []
+    nomes = ", ".join(p["ativo"] for p in sumidas)
+    desde = min(p["sem_atualizacao"] for p in sumidas)
+    titulo = f"A XP parou de informar {sumidas[0]['ativo']}" if len(sumidas) == 1 else f"A XP parou de informar {len(sumidas)} aplicações"
+    return [Alerta("aplicacao-sumiu", "xp", "atencao", titulo,
+                   f"{nomes} sumiram da Pluggy (marcadas como resgatadas, com valor zero) sem o dinheiro voltar para a conta. "
+                   f"O painel mantém o último valor de cada uma, de {dmy(desde)}, somando "
+                   f"{reais(sum(p['valor'] for p in sumidas))}. Se você não vendeu, é falha do Open Finance e costuma voltar sozinha."
+                   if len(sumidas) > 1 else
                    f"Sumiu da Pluggy sem o dinheiro voltar para a conta. O painel mantém o valor de "
-                   f"{dmy(p['sem_atualizacao'])} ({reais(p['valor'])}). Se você não resgatou, é falha do Open Finance.")
-            for p in (ctx.xp or {}).get("posicoes", []) if p.get("sem_atualizacao")]
+                   f"{dmy(desde)} ({reais(sumidas[0]['valor'])}). Se você não resgatou, é falha do Open Finance.")]
+
+
+@checagem("compra-em-processamento", "Compra que não virou posição")
+def _compra_em_processamento(ctx):
+    """Normal levar um dia útil; avisa só depois de DIAS_COMPRA dias."""
+    return [Alerta("compra-em-processamento", p["em_processamento"] + "|" + str(p["valor"]), "atencao",
+                   f"Compra de {dmy(p['em_processamento'])} ainda não aparece na XP",
+                   f"{reais(p['valor'])} saíram da conta da XP para {p['classe']} e o título ainda não veio pelo Open Finance. "
+                   "O painel conta pelo valor pago até ele aparecer. Confira no app da XP se a compra foi concluída.")
+            for p in (ctx.xp or {}).get("posicoes", [])
+            if p.get("em_processamento") and dias_desde(p["em_processamento"], ctx.hoje) > DIAS_COMPRA]
 
 
 @checagem("queda-patrimonio", "Queda do patrimônio sem resgate")
@@ -130,7 +160,7 @@ def _queda_patrimonio(ctx):
 def _valor_repetido(ctx):
     vistos = {}
     for p in (ctx.xp or {}).get("posicoes", []):
-        if p.get("classe") in ("Tesouro Direto", "Renda Fixa") and p.get("valor"):
+        if p.get("classe") in ("Tesouro Direto", "Renda Fixa") and p.get("valor") and not p.get("em_processamento"):
             vistos.setdefault(round(p["valor"], 2), []).append(p["ativo"])
     return [Alerta("valor-repetido", " = ".join(sorted(nomes)), "atencao", "Dois títulos da XP vieram com o mesmo valor",
                    f"{' e '.join(sorted(nomes))} valem exatamente {reais(v)}. Títulos diferentes quase nunca coincidem: "
@@ -192,6 +222,31 @@ def _extrato_saldo(ctx):
                        f"A soma do extrato dá {reais(calculado)} e o banco informa {reais(c['inter'])} "
                        f"(diferença de {reais(c['inter'] - calculado)}). Faltam lançamentos que o Open Finance ainda não mandou.")]
     return []
+
+
+@checagem("gasto-fora-do-padrao", "Saída muito acima do normal da categoria")
+def _gasto_fora_do_padrao(ctx):
+    """Z-score robusto: compara cada saída da semana com as da mesma categoria nos 12 meses anteriores.
+
+    Mediana e MAD (desvio absoluto mediano) não se deixam levar por um ou dois gastos enormes do passado,
+    como a média e o desvio-padrão se deixariam.
+    """
+    saidas = [t for t in ctx.transacoes if t[3] == "saida" and t[2] != "Investimentos"]
+    inicio = (ctx.hoje - timedelta(days=OUTLIER_DIAS)).isoformat()
+    alertas = []
+    for t in (t for t in saidas if t[0] >= inicio):
+        ano_antes = (date.fromisoformat(t[0]) - timedelta(days=365)).isoformat()
+        hist = [x[4] for x in saidas if x[2] == t[2] and ano_antes <= x[0] < t[0]]
+        if len(hist) < OUTLIER_MINIMO:
+            continue
+        mediana = statistics.median(hist)
+        mad = statistics.median(abs(v - mediana) for v in hist) * 1.4826
+        limite = max(mediana + OUTLIER_DESVIOS * mad, OUTLIER_VEZES * mediana, OUTLIER_PISO)
+        if t[4] > limite:
+            alertas.append(Alerta("gasto-fora-do-padrao", f"{t[0]}|{t[1]}|{t[4]:.2f}", "atencao", f"Gasto fora do padrão em {t[2]}",
+                                  f"{t[1]} em {dmy(t[0])}: {reais(t[4])}. O normal em {t[2]} é perto de {reais(mediana)} "
+                                  f"(mediana de {len(hist)} saídas nos 12 meses anteriores). Se foi você, é só um aviso."))
+    return alertas
 
 
 # ---------------------------------------------------------------- estado
