@@ -17,7 +17,13 @@ self.addEventListener('push', e => {
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(janelas => {
-    for (const j of janelas) if ('focus' in j) return j.focus();
-    return self.clients.openWindow(e.notification.data.url);
+    const url = e.notification.data.url || '/';
+    for (const j of janelas) {
+      if (!('focus' in j)) continue;
+      // revisão mensal: leva o app aberto direto para ela (/#revisao-AAAA-MM)
+      if (url !== '/' && 'navigate' in j) return j.navigate(url).then(w => (w || j).focus());
+      return j.focus();
+    }
+    return self.clients.openWindow(url);
   }));
 });

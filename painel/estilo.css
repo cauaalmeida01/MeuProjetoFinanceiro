@@ -322,6 +322,8 @@ table.ativos td{vertical-align:middle}
 .ask{margin-bottom:22px}
 .ask-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .ask-head h2{margin:0}
+.ask-acoes{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.ask-out[hidden]{display:none}
 .ask-form{display:flex;gap:8px}
 .ask-form input{flex:1;min-width:0;font:inherit;font-size:.95rem;padding:10px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
 .ask-form input:focus{outline:2px solid var(--accent);outline-offset:1px}
@@ -343,3 +345,7 @@ table.ativos td{vertical-align:middle}
 @media (prefers-reduced-motion:reduce){.ask-esp i{animation:none}}
 .ask-note{margin-top:10px}
 @media (max-width:520px){.ask-form .btn{padding:8px 12px}.ask-sug .chip{white-space:normal;text-align:left}}
+.mensal{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.mensal .sub-head{margin:0}
+.mensal .radar-msg:empty{display:none}
+@media (max-width:600px){.ask-head{flex-direction:column;align-items:flex-start;gap:8px}.ask-acoes{justify-content:flex-start}}

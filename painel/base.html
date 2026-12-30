@@ -57,7 +57,10 @@
 <section class="panel ask so-local" id="ask-sec" aria-labelledby="ask-t">
   <div class="ask-head">
     <h2 id="ask-t">Pergunte sobre suas finanças</h2>
-    <button class="btn" type="button" id="ask-nova" hidden>Nova conversa</button>
+    <div class="ask-acoes">
+      <button class="btn" type="button" id="ask-ver" aria-controls="ask-out" aria-expanded="true" hidden>Ocultar conversa</button>
+      <button class="btn" type="button" id="ask-nova" hidden>Nova conversa</button>
+    </div>
   </div>
   <div class="ask-out" id="ask-out" aria-live="polite"></div>
   <form class="ask-form" id="ask-form" autocomplete="off">
@@ -72,6 +75,11 @@
     <button type="button" class="chip">Em quanto tempo junto R$ 20 mil aportando R$ 500 por mês?</button>
   </div>
   <p class="note ask-note">Quem responde é o Claude, usando só as consultas de leitura do painel: sem acesso a arquivos, comandos ou internet, e sem mexer em nada. Usa o seu plano do Claude e leva de alguns segundos a meio minuto. Não é recomendação de investimento.</p>
+  <div class="mensal" id="mensal-box">
+    <div class="panel-head sub-head"><h3>Revisões mensais</h3><span class="hint">Todo dia 2, o Claude revisa sozinho o mês que passou e avisa no celular</span></div>
+    <div class="rel-list" id="mensal-list"></div>
+    <p class="radar-msg" id="mensal-msg" role="status"></p>
+  </div>
 </section>
 <div id="tab-geral" role="tabpanel">
   <section class="kpis" id="kpis" aria-label="Resumo do período"></section>

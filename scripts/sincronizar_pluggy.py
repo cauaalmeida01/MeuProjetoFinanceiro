@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cotacoes_mercado  # noqa: E402
+import revisao_mensal  # noqa: E402
 
 import gerar_painel  # noqa: E402
 import importar_extrato  # noqa: E402
@@ -498,6 +499,7 @@ def main():
     print()
     gerar_painel.main()
     avisar_celular()
+    revisao_mensal.automatica()  # a partir do dia 2, uma vez por mês: revisão do mês anterior
 
 
 def avisar_celular():

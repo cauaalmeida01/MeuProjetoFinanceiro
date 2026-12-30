@@ -82,7 +82,8 @@ def carteira() -> dict:
 @ferramenta
 def rendimento_patrimonio(periodo: str = "1a") -> dict:
     """Quanto o patrimônio investido rendeu num período, descontando aportes e resgates, comparado ao CDI.
-    periodo: 7d, 30d, 6m, ytd (no ano), 1a, 2a ou tudo. Traz uma amostra da evolução (até ~25 pontos)."""
+    periodo: 7d, 30d, 6m, ytd (no ano), 1a, 2a, tudo, ou um mês fechado como "2026-11".
+    Traz uma amostra da evolução (até ~25 pontos)."""
     return consultas.rendimento_patrimonio(periodo)
 
 

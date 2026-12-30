@@ -1,9 +1,11 @@
 """Isolamento dos testes: nenhum teste lê dados/ de verdade nem acessa a internet."""
 import urllib.request
 
+import assistente
 import base_dados
 import consultas
 import pytest
+import revisao_mensal
 
 import gerar_demo
 import gerar_painel
@@ -53,6 +55,13 @@ def isolar(tmp_path, monkeypatch):
     monkeypatch.setattr(servidor, "PAINEL", tmp_path / "painel" / "index.html")
     monkeypatch.setattr(servidor, "RAIZ", tmp_path)
     monkeypatch.setattr(servidor, "RELATORIOS", dados / "relatorios")
+    monkeypatch.setattr(revisao_mensal, "REVISOES", dados / "revisoes")
+    monkeypatch.setattr(revisao_mensal, "TENTATIVAS", dados / "revisoes" / ".tentativas.json")
+    monkeypatch.setattr(revisao_mensal, "RAIZ", tmp_path)
+
+    def sem_claude(*a, **k):
+        raise AssertionError("teste tentou chamar o Claude de verdade")
+    monkeypatch.setattr(assistente, "perguntar", sem_claude)
     monkeypatch.setattr(gerar_demo, "RAIZ", tmp_path)
     monkeypatch.setattr(gerar_demo, "SAIDA", tmp_path / "docs" / "index.html")
 

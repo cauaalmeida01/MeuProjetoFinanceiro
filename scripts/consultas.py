@@ -224,15 +224,24 @@ def rendimento_patrimonio(periodo="1a"):
     Rendimento = variação do patrimônio − (aplicações − resgates). O % é o Dietz modificado
     (cada aporte pesa pelo tempo que ficou investido); o CDI é o acumulado das taxas diárias do BC.
     """
-    if periodo not in PERIODOS:
-        raise ErroConsulta(f"periodo deve ser um de: {', '.join(PERIODOS)}")
+    mes = re.match(r"^\d{4}-\d{2}$", periodo or "")
+    if periodo not in PERIODOS and not mes:
+        raise ErroConsulta(f"periodo deve ser um de: {', '.join(PERIODOS)}, ou um mês AAAA-MM")
     pat = _ler(PATRIMONIO)
     if not pat or len(pat.get("serie", [])) < 2:
         raise ErroConsulta("Ainda não há série do patrimônio: rode scripts/gerar_painel.py")
     serie = [(d, i + x + f) for d, i, x, f in pat["serie"]]
     fluxos = pat.get("fluxos", [])
     fim_d, fim_v = serie[-1]
-    ini = _inicio_periodo(periodo, fim_d)
+    if mes:  # um mês fechado: do último valor do mês anterior ao último valor do mês
+        _, fim_mes = intervalo(mes=periodo)
+        dentro_mes = [p for p in serie if p[0] <= fim_mes]
+        if not dentro_mes or dentro_mes[-1][0] < periodo + "-01":
+            raise ErroConsulta(f"não há valor do patrimônio em {periodo}")
+        fim_d, fim_v = dentro_mes[-1]
+        ini = (date.fromisoformat(periodo + "-01") - timedelta(days=1)).isoformat()
+    else:
+        ini = _inicio_periodo(periodo, fim_d)
     if ini is None:
         primeira = min([serie[0][0]] + [d for d, _ in fluxos])
         base = ((date.fromisoformat(primeira) - timedelta(days=1)).isoformat(), 0.0)
@@ -258,7 +267,7 @@ def rendimento_patrimonio(periodo="1a"):
     passo = max(1, len(pontos) // 24)
     amostra = pontos[::passo] + ([pontos[-1]] if (len(pontos) - 1) % passo else [])
     return {
-        "periodo": PERIODOS[periodo], "de": base[0], "ate": fim_d,
+        "periodo": PERIODOS.get(periodo, periodo), "de": base[0], "ate": fim_d,
         "patrimonio_inicial": _r(base[1]), "patrimonio_final": _r(fim_v),
         "aportes_liquidos": _r(aportes), "rendimento": _r(rend), "rendimento_pct": None if pct is None else _r(pct),
         "cdi_pct": None if cdi is None else _r(cdi),

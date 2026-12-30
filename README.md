@@ -88,6 +88,7 @@ scripts/gerar_demo.py        gera a demonstração pública (docs/) com dados fi
 scripts/consultas.py         perguntas prontas sobre as finanças, só de leitura (base do MCP)
 scripts/mcp_painel.py        servidor MCP: deixa o Claude consultar o painel
 scripts/assistente.py        caixa "Pergunte sobre suas finanças" do painel (Claude Code só com o MCP)
+scripts/revisao_mensal.py    agente que escreve sozinho a revisão do mês que passou
 tests/                       testes automatizados (pytest)
 .claude/skills/analisar-acao skill /analisar-acao TICKER (relatório de pesquisa em português)
 painel/base.html            estrutura da página, sem dados
@@ -242,6 +243,16 @@ Com o servidor do Mac ligado, o topo do painel tem a caixa **Pergunte sobre suas
 - sessão que não fica salva (`--no-session-persistence`).
 
 Usa o login do Claude Code do Mac (o seu plano), sem chave de API. No artifact e na demonstração a caixa não aparece.
+
+### Revisão mensal (agente)
+
+Na primeira sincronização a partir do dia 2 de cada mês, `scripts/revisao_mensal.py` pede ao Claude a revisão do mês anterior. Diferente da caixa de perguntas, ele recebe um objetivo e um roteiro e encadeia sozinho as consultas do MCP: resumo do mês, categorias contra a média, maiores gastos, rendimento contra o CDI e saúde dos dados.
+
+- A revisão fica em `dados/revisoes/AAAA-MM.md` e aparece em **Revisões mensais**, no card de perguntas.
+- O celular recebe "Sua revisão de dezembro está pronta", sem valores; tocar abre a revisão.
+- As travas são as mesmas da caixa de perguntas, e a resposta só é salva se vier no formato das 7 seções.
+- Se o Claude falhar (limite de uso, sem login), tenta de novo nas próximas sincronizações, até 3 vezes; depois, use o botão "Gerar" no painel.
+- Para gerar ou refazer na mão: `python3 scripts/revisao_mensal.py 2026-11`.
 
 ## Atualizar à mão
 

@@ -5,6 +5,7 @@ import threading
 
 import assistente as a
 import pytest
+from assistente import perguntar as perguntar_real  # o conftest troca a.perguntar por uma trava
 from test_servidor import api, esperar  # noqa: F401  (fixture do servidor de teste)
 
 import servidor as s
@@ -67,13 +68,13 @@ def claude_falso(tmp_path, monkeypatch):
                       "printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok: %s\"}\\n' \"$P\"\n", encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     original = a.comando
-    monkeypatch.setattr(a, "comando", lambda claude=None: original(str(script)))
+    monkeypatch.setattr(a, "comando", lambda claude=None, instrucoes=a.INSTRUCOES: original(str(script), instrucoes))
     return script
 
 
 def test_perguntar_manda_a_pergunta_pela_entrada_padrao(claude_falso):
     etapas = []
-    assert a.perguntar("--help; rm -rf", ao_avancar=etapas.append) == "ok: --help; rm -rf"
+    assert perguntar_real("--help; rm -rf", ao_avancar=etapas.append) == "ok: --help; rm -rf"
     assert etapas == ["Somando entradas e saídas"]
 
 
@@ -82,7 +83,7 @@ def test_rota_de_pergunta_valida_responde_e_uma_por_vez(api, monkeypatch):  # no
     assert api("POST", "/api/perguntar", {"pergunta": " "})[0] == 400
     liberar = threading.Event()
 
-    def falso(pergunta, historico, ao_avancar):
+    def falso(pergunta, historico, ao_avancar, **kw):
         ao_avancar("Olhando a carteira")
         liberar.wait(5)
         return f"resposta para {pergunta} com {len(historico)} anteriores"

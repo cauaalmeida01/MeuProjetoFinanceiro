@@ -13,6 +13,7 @@ Nada de valores em R$ na notificação: ela aparece na tela bloqueada.
 """
 import base64
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -105,6 +106,14 @@ def main(args):
     if args[:1] == ["teste"]:
         n = enviar({"title": "Notificações ligadas", "body": "Os alertas de saúde dos dados vão chegar aqui.", "tag": "teste", "url": "/"})
         print(f"Teste enviado para {n} aparelho(s).")
+        return
+    if args[:1] == ["revisao"] and len(args) == 2 and re.match(r"^\d{4}-\d{2}$", args[1]):
+        meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro",
+                 "outubro", "novembro", "dezembro"]
+        nome = meses[int(args[1][5:]) - 1]  # só o nome do mês: nenhum valor vai na notificação
+        n = enviar({"title": f"Sua revisão de {nome} está pronta", "body": "Toque para ler no painel.",
+                    "tag": f"revisao-{args[1]}", "url": f"/#revisao-{args[1]}"}) if ler(INSCRICOES, []) else 0
+        print(f"Push: revisão de {nome} avisada em {n} aparelho(s).")
         return
     novos, avisados = novos_alertas(ler(SAUDE, {}), set(ler(AVISADOS, [])))
     if novos and ler(INSCRICOES, []):

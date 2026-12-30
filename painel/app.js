@@ -617,7 +617,25 @@ async function abrirRel(nome){
     $('rel-body').innerHTML=md(r.texto);$('rel-dlg').showModal();$('rel-body').scrollTop=0}
   catch(e){rmsg(e.message,true)}
 }
+/* ---------- Revisões mensais (scripts/revisao_mensal.py): o agente escreve sozinho a do mês que passou ---------- */
+const nomeMes=m=>`${MES_L[+m.slice(5)-1]} de ${m.slice(0,4)}`;
+const mmsg=(t,err)=>{$('mensal-msg').textContent=t;$('mensal-msg').classList.toggle('err',!!err)};
+async function abrirMensal(mes){
+  try{const r=await api('/api/revisao?mes='+encodeURIComponent(mes));
+    $('rel-title').textContent='Revisão de '+nomeMes(r.mes);
+    $('rel-body').innerHTML=md(r.texto)+'<p class="note">Escrita pelo Claude a partir das consultas de leitura do painel. Confira os lançamentos citados antes de agir; não é recomendação de investimento.</p>';
+    $('rel-dlg').showModal();$('rel-body').scrollTop=0}
+  catch(e){mmsg(e.message,true)}
+}
+function drawMensal(){
+  const R=ST.revisoes||[],m=ST.ultimo_mes_fechado,t=m&&ST.tarefas['revisao:'+m],on=t?.estado==='rodando';
+  const falta=m&&!R.some(r=>r.mes===m);
+  $('mensal-list').innerHTML=R.map(r=>`<button class="btn" type="button" data-mensal="${esc(r.mes)}">${esc(r.titulo)}</button>`).join('')+
+    (falta?`<button class="btn pri" type="button" data-gerar="${esc(m)}" ${on?'disabled':''}>${on?`Escrevendo… ${esc(t.etapa||'')}`:`Gerar a de ${nomeMes(m)}`}</button>`:'');
+  if(!R.length&&!falta)$('mensal-list').innerHTML='<span class="hint">Nenhuma revisão ainda.</span>';
+}
 function drawLocal(){
+  drawMensal();
   const T=ST.tarefas,rodando=Object.entries(T).filter(([,v])=>v.estado==='rodando').map(([k])=>k);
   document.querySelectorAll('[data-acao="analisar"]').forEach(b=>{const on=T['analise:'+b.dataset.t]?.estado==='rodando';b.disabled=on;b.textContent=on?'Analisando…':'Analisar'});
   document.querySelectorAll('[data-acao="ver"]').forEach(b=>b.hidden=!ST.relatorios.some(r=>r.ticker===b.dataset.t));
@@ -633,6 +651,7 @@ async function poll(){
     for(const[k,v]of Object.entries(ST.tarefas)){
       if(ant[k]?.estado!=='rodando'||v.estado==='rodando'||vistos.has(k+v.fim))continue;
       vistos.add(k+v.fim);
+      if(k.startsWith('revisao:')){if(v.estado==='pronto'){mmsg('');abrirMensal(v.mensagem)}else mmsg('A revisão falhou: '+v.mensagem,true);continue}
       if(k==='sincronizar'){if(v.estado==='pronto'){location.reload();return}rmsg('A sincronização falhou: '+v.mensagem,true)}
       else if(v.estado==='pronto'){rmsg(`Análise de ${k.slice(8)} pronta.`);abrirRel(v.mensagem)}
       else rmsg(`A análise de ${k.slice(8)} falhou: ${v.mensagem}`,true);
@@ -671,17 +690,26 @@ function drawRevisar(){
 }
 /* ---------- Pergunte sobre suas finanças: o Claude responde com o MCP do painel (scripts/assistente.py) ---------- */
 let CONVERSA=[];  // [{pergunta, resposta}] da conversa atual; as últimas vão junto como contexto
+let OCULTA=lsGet('lc-conversa-oculta')==='1';  // "Ocultar conversa": recolhe as respostas sem apagar
+function drawVer(){
+  const n=CONVERSA.length,oculta=OCULTA&&n>0;
+  $('ask-out').hidden=oculta;$('ask-ver').hidden=!n;
+  $('ask-ver').textContent=oculta?`Mostrar conversa (${n} ${n===1?'pergunta':'perguntas'})`:'Ocultar conversa';
+  $('ask-ver').setAttribute('aria-expanded',String(!oculta));
+}
 function drawConversa(esperando){
   $('ask-out').innerHTML=CONVERSA.map(c=>`<div class="ask-q">${esc(c.pergunta)}</div>`+
     (c.resposta!=null?`<div class="ask-r md">${md(c.resposta)}</div>`:c.erro?`<div class="ask-r erro ask-esp">Não deu para responder: ${esc(c.erro)}</div>`:
       `<div class="ask-r ask-esp" role="status"><i></i>${esc(esperando||'Pensando')}…</div>`)).join('');
   $('ask-out').scrollTop=$('ask-out').scrollHeight;
   $('ask-nova').hidden=!CONVERSA.length;$('ask-sug').hidden=!!CONVERSA.length;
+  drawVer();
 }
 async function enviarPergunta(texto){
   texto=texto.trim();if(!texto||$('ask-btn').disabled)return;
   const historico=CONVERSA.filter(c=>c.resposta!=null).slice(-3).map(({pergunta,resposta})=>({pergunta,resposta}));
   const item={pergunta:texto};CONVERSA.push(item);
+  if(OCULTA){OCULTA=false;lsSet('lc-conversa-oculta','0')}  // pergunta nova: mostra a conversa para ver a resposta
   $('ask-q').value='';$('ask-btn').disabled=true;$('ask-btn').textContent='Pensando…';drawConversa();
   try{
     const {id}=await api('/api/perguntar',{pergunta:texto,historico});
@@ -701,6 +729,8 @@ function initPerguntas(){
   drawConversa();
   $('ask-form').addEventListener('submit',e=>{e.preventDefault();enviarPergunta($('ask-q').value)});
   $('ask-sug').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)enviarPergunta(b.textContent)});
+  $('ask-ver').addEventListener('click',()=>{OCULTA=!OCULTA;lsSet('lc-conversa-oculta',OCULTA?'1':'0');drawVer();
+    if(!OCULTA)$('ask-out').scrollTop=$('ask-out').scrollHeight});
   $('ask-nova').addEventListener('click',()=>{CONVERSA=[];try{sessionStorage.removeItem('lc-conversa')}catch(e){}drawConversa();$('ask-q').focus()});
 }
 async function initLocal(){
@@ -714,6 +744,13 @@ async function initLocal(){
   catch(e){$('radar-dica').hidden=false;return}  // servidor desligado: só a dica de como ligar
   Object.entries(ST.tarefas).forEach(([k,v])=>vistos.add(k+v.fim));
   document.body.classList.add('local');drawLocal();poll();drawRevisar();initPush();initPerguntas();
+  $('mensal-list').addEventListener('click',async e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.mensal)return abrirMensal(b.dataset.mensal);
+    if(b.dataset.gerar){try{await api('/api/revisar',{mes:b.dataset.gerar});mmsg('O Claude está lendo o mês… costuma levar menos de um minuto.');poll()}catch(err){mmsg(err.message,true)}}
+  });
+  const h=location.hash.match(/^#revisao-(\d{4}-\d\d)$/);  // veio da notificação "Sua revisão está pronta"
+  if(h){history.replaceState(null,'',location.pathname+location.search);abrirMensal(h[1])}
   const analisar=async t=>{try{await api('/api/analisar',{ticker:t});rmsg(`Análise de ${t} iniciada.`);poll()}catch(e){rmsg(e.message,true)}};
   $('radar-add').addEventListener('submit',async e=>{e.preventDefault();const t=$('radar-tk').value.trim().toUpperCase();if(!t)return;
     const b=e.submitter||$('radar-add').querySelector('[data-acao="adicionar"]');b.disabled=true;rmsg(`Buscando ${t}…`);

@@ -10,6 +10,7 @@ Com ele rodando, o painel ganha:
 - "Adicionar ação" e "Remover" no Radar B3 (scripts/radar_b3.py);
 - "Analisar" em cada ação, que roda a skill /analisar-acao pelo Claude Code em segundo plano;
 - a lista de relatórios de dados/relatorios/, para ler no próprio painel;
+- as revisões mensais de dados/revisoes/ e o botão para gerar a do último mês (scripts/revisao_mensal.py);
 - "Sincronizar agora" (scripts/sincronizar_pluggy.py);
 - manifesto e ícone para "Adicionar à Tela de Início" abrir como app, em tela cheia (PWA);
 - notificações dos alertas de saúde dos dados (sw.js, /api/push/*, scripts/notificar_push.py);
@@ -35,6 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assistente  # noqa: E402
 import base_dados  # noqa: E402
+import revisao_mensal  # noqa: E402
 
 import gerar_painel  # noqa: E402
 import radar_b3  # noqa: E402
@@ -248,7 +250,9 @@ class Painel(BaseHTTPRequestHandler):
             arquivo, tipo = ARQUIVOS_PWA[caminho]
             return self.responder(200, arquivo.read_bytes(), tipo) if arquivo.exists() else self.responder(404, {"erro": "não encontrado"})
         if caminho == "/api/status":
-            return self.responder(200, {"ok": True, "tarefas": tarefas, "relatorios": relatorios()})
+            return self.responder(200, {"ok": True, "tarefas": tarefas, "relatorios": relatorios(),
+                                        "revisoes": revisao_mensal.listar(),
+                                        "ultimo_mes_fechado": revisao_mensal.mes_anterior(datetime.now().date())})
         if caminho == "/api/push/chave":
             try:
                 return self.responder(200, {"chave": push("chave")})
@@ -259,6 +263,12 @@ class Painel(BaseHTTPRequestHandler):
             if not ID_PERGUNTA.match(pid) or pid not in perguntas:
                 return self.responder(404, {"erro": "pergunta não encontrada"})
             return self.responder(200, perguntas[pid])
+        if caminho == "/api/revisao":
+            mes = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p).get("mes", "")
+            texto = revisao_mensal.ler(mes)
+            if texto is None:
+                return self.responder(404, {"erro": "revisão não encontrada"})
+            return self.responder(200, {"mes": mes, "titulo": revisao_mensal.nome_mes(mes).capitalize(), "texto": texto})
         if caminho == "/api/relatorio":
             nome = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p).get("nome", "")
             if not NOME_RELATORIO.match(nome) or not (RELATORIOS / nome).exists():
@@ -318,6 +328,14 @@ class Painel(BaseHTTPRequestHandler):
             if not pid:
                 return self.responder(409, {"erro": "Espere a pergunta anterior terminar."})
             return self.responder(202, {"ok": True, "id": pid})
+        if self.path == "/api/revisar":
+            try:
+                mes = revisao_mensal.validar_mes(corpo.get("mes"))
+            except ValueError as e:
+                return self.responder(400, {"erro": str(e)})
+            chave = f"revisao:{mes}"
+            iniciou = em_segundo_plano(chave, lambda: revisao_mensal.gerar(mes, lambda etapa: tarefas[chave].update(etapa=etapa)))
+            return self.responder(202 if iniciou else 409, {"ok": iniciou, "erro": None if iniciou else "Essa revisão já está sendo escrita."})
         if self.path == "/api/analisar":
             iniciou = em_segundo_plano(f"analise:{ticker}", lambda: analisar(ticker))
             return self.responder(202 if iniciou else 409, {"ok": iniciou, "erro": None if iniciou else "Essa análise já está rodando."})
