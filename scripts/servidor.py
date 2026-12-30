@@ -12,7 +12,8 @@ Com ele rodando, o painel ganha:
 - a lista de relatórios de dados/relatorios/, para ler no próprio painel;
 - "Sincronizar agora" (scripts/sincronizar_pluggy.py);
 - manifesto e ícone para "Adicionar à Tela de Início" abrir como app, em tela cheia (PWA);
-- notificações dos alertas de saúde dos dados (sw.js, /api/push/*, scripts/notificar_push.py).
+- notificações dos alertas de saúde dos dados (sw.js, /api/push/*, scripts/notificar_push.py);
+- "Pergunte sobre suas finanças": o Claude Code responde só com o MCP do painel (scripts/assistente.py).
 Pelo Live Server (ou outra página em 127.0.0.1/localhost) os botões também aparecem, desde que este
 servidor esteja rodando: o painel o procura na porta 8765. Aberto como arquivo, fica sem os botões.
 """
@@ -21,6 +22,7 @@ import contextlib
 import io
 import json
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -31,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import assistente  # noqa: E402
 import base_dados  # noqa: E402
 
 import gerar_painel  # noqa: E402
@@ -109,6 +112,30 @@ def rodar(funcao, *args):
     with trava, contextlib.redirect_stdout(saida):
         funcao(*args)
     return saida.getvalue().strip()
+
+
+perguntas = {}  # id → {estado, etapa, resposta/erro}; uma pergunta por vez, guarda só as últimas
+ID_PERGUNTA = re.compile(r"^[0-9a-f]{16}$")
+
+
+def nova_pergunta(pergunta, historico):
+    """Começa a responder em segundo plano e devolve o id para o painel acompanhar (None se já houver uma rodando)."""
+    if any(p["estado"] == "rodando" for p in perguntas.values()):
+        return None
+    pid = secrets.token_hex(8)
+    for velho in list(perguntas)[:-19]:
+        perguntas.pop(velho)
+    perguntas[pid] = estado = {"estado": "rodando", "etapa": "Lendo a pergunta", "inicio": datetime.now().isoformat(timespec="seconds")}
+
+    def corpo():
+        try:
+            estado["resposta"] = assistente.perguntar(pergunta, historico, lambda etapa: estado.update(etapa=etapa))
+            estado["estado"] = "pronto"
+        except Exception as e:
+            estado.update(estado="erro", erro=str(e)[-400:])
+
+    threading.Thread(target=corpo, daemon=True).start()
+    return pid
 
 
 def em_segundo_plano(chave, alvo):
@@ -227,6 +254,11 @@ class Painel(BaseHTTPRequestHandler):
                 return self.responder(200, {"chave": push("chave")})
             except Exception as e:
                 return self.responder(503, {"erro": str(e)})
+        if caminho == "/api/pergunta":
+            pid = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p).get("id", "")
+            if not ID_PERGUNTA.match(pid) or pid not in perguntas:
+                return self.responder(404, {"erro": "pergunta não encontrada"})
+            return self.responder(200, perguntas[pid])
         if caminho == "/api/relatorio":
             nome = dict(p.split("=", 1) for p in consulta.split("&") if "=" in p).get("nome", "")
             if not NOME_RELATORIO.match(nome) or not (RELATORIOS / nome).exists():
@@ -277,6 +309,15 @@ class Painel(BaseHTTPRequestHandler):
                 return self.responder(200, {"ok": True, "mensagem": push("teste")})
             except Exception as e:
                 return self.responder(503, {"erro": str(e)})
+        if self.path == "/api/perguntar":
+            try:
+                pergunta, historico = assistente.validar(corpo.get("pergunta"), corpo.get("historico"))
+            except assistente.ErroPergunta as e:
+                return self.responder(400, {"erro": str(e)})
+            pid = nova_pergunta(pergunta, historico)
+            if not pid:
+                return self.responder(409, {"erro": "Espere a pergunta anterior terminar."})
+            return self.responder(202, {"ok": True, "id": pid})
         if self.path == "/api/analisar":
             iniciou = em_segundo_plano(f"analise:{ticker}", lambda: analisar(ticker))
             return self.responder(202 if iniciou else 409, {"ok": iniciou, "erro": None if iniciou else "Essa análise já está rodando."})

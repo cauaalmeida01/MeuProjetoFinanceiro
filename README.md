@@ -87,6 +87,7 @@ scripts/sugerir_categorias.py sugere categorias para o que está em Outros (Naiv
 scripts/gerar_demo.py        gera a demonstração pública (docs/) com dados fictícios
 scripts/consultas.py         perguntas prontas sobre as finanças, só de leitura (base do MCP)
 scripts/mcp_painel.py        servidor MCP: deixa o Claude consultar o painel
+scripts/assistente.py        caixa "Pergunte sobre suas finanças" do painel (Claude Code só com o MCP)
 tests/                       testes automatizados (pytest)
 .claude/skills/analisar-acao skill /analisar-acao TICKER (relatório de pesquisa em português)
 painel/base.html            estrutura da página, sem dados
@@ -231,6 +232,16 @@ claude mcp add painel-financeiro -- "$PWD/.venv/bin/python" "$PWD/scripts/mcp_pa
 ```
 
 Para uma ferramenta nova: escreva a função em `scripts/consultas.py` e registre em `scripts/mcp_painel.py` com `@ferramenta`.
+
+### Perguntar pelo próprio painel
+
+Com o servidor do Mac ligado, o topo do painel tem a caixa **Pergunte sobre suas finanças** (no Mac e no celular pelo Tailscale). O `servidor.py` roda o Claude Code em segundo plano (`scripts/assistente.py`) com:
+- nenhuma ferramenta própria (`--tools ""`): sem terminal, arquivos ou internet;
+- só o MCP do painel (`--strict-mcp-config`, `--allowedTools mcp__painel-financeiro`, `--permission-mode dontAsk`);
+- a pergunta pela entrada padrão, até 500 caracteres, uma por vez, e as 3 últimas perguntas e respostas como contexto;
+- sessão que não fica salva (`--no-session-persistence`).
+
+Usa o login do Claude Code do Mac (o seu plano), sem chave de API. No artifact e na demonstração a caixa não aparece.
 
 ## Atualizar à mão
 

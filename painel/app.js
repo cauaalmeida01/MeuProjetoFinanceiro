@@ -669,6 +669,40 @@ function drawRevisar(){
     try{await api('/api/categoria',{descricao:REVISAR[i].desc,categoria:cat});location.reload()}
     catch(err){b.disabled=false;b.textContent='Salvar';alert(err.message)}});
 }
+/* ---------- Pergunte sobre suas finanças: o Claude responde com o MCP do painel (scripts/assistente.py) ---------- */
+let CONVERSA=[];  // [{pergunta, resposta}] da conversa atual; as últimas vão junto como contexto
+function drawConversa(esperando){
+  $('ask-out').innerHTML=CONVERSA.map(c=>`<div class="ask-q">${esc(c.pergunta)}</div>`+
+    (c.resposta!=null?`<div class="ask-r md">${md(c.resposta)}</div>`:c.erro?`<div class="ask-r erro ask-esp">Não deu para responder: ${esc(c.erro)}</div>`:
+      `<div class="ask-r ask-esp" role="status"><i></i>${esc(esperando||'Pensando')}…</div>`)).join('');
+  $('ask-out').scrollTop=$('ask-out').scrollHeight;
+  $('ask-nova').hidden=!CONVERSA.length;$('ask-sug').hidden=!!CONVERSA.length;
+}
+async function enviarPergunta(texto){
+  texto=texto.trim();if(!texto||$('ask-btn').disabled)return;
+  const historico=CONVERSA.filter(c=>c.resposta!=null).slice(-3).map(({pergunta,resposta})=>({pergunta,resposta}));
+  const item={pergunta:texto};CONVERSA.push(item);
+  $('ask-q').value='';$('ask-btn').disabled=true;$('ask-btn').textContent='Pensando…';drawConversa();
+  try{
+    const {id}=await api('/api/perguntar',{pergunta:texto,historico});
+    for(;;){
+      await new Promise(r=>setTimeout(r,1200));
+      const st=await api('/api/pergunta?id='+id);
+      if(st.estado==='pronto'){item.resposta=st.resposta;break}
+      if(st.estado==='erro'){item.erro=st.erro;break}
+      drawConversa(st.etapa);
+    }
+  }catch(e){item.erro=e.message}
+  $('ask-btn').disabled=false;$('ask-btn').textContent='Perguntar';drawConversa();
+  try{sessionStorage.setItem('lc-conversa',JSON.stringify(CONVERSA.filter(c=>c.resposta!=null)))}catch(e){}
+}
+function initPerguntas(){
+  try{CONVERSA=JSON.parse(sessionStorage.getItem('lc-conversa')||'[]')}catch(e){CONVERSA=[]}
+  drawConversa();
+  $('ask-form').addEventListener('submit',e=>{e.preventDefault();enviarPergunta($('ask-q').value)});
+  $('ask-sug').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b)enviarPergunta(b.textContent)});
+  $('ask-nova').addEventListener('click',()=>{CONVERSA=[];try{sessionStorage.removeItem('lc-conversa')}catch(e){}drawConversa();$('ask-q').focus()});
+}
 async function initLocal(){
   if(DEMO)return;  // a demonstração pública nunca fala com o servidor do dono
   // servido pelo scripts/servidor.py: API no mesmo endereço. Live Server (ou outra página local): procura o servidor na 8765.
@@ -679,7 +713,7 @@ async function initLocal(){
   try{ST=await api('/api/status')}
   catch(e){$('radar-dica').hidden=false;return}  // servidor desligado: só a dica de como ligar
   Object.entries(ST.tarefas).forEach(([k,v])=>vistos.add(k+v.fim));
-  document.body.classList.add('local');drawLocal();poll();drawRevisar();initPush();
+  document.body.classList.add('local');drawLocal();poll();drawRevisar();initPush();initPerguntas();
   const analisar=async t=>{try{await api('/api/analisar',{ticker:t});rmsg(`Análise de ${t} iniciada.`);poll()}catch(e){rmsg(e.message,true)}};
   $('radar-add').addEventListener('submit',async e=>{e.preventDefault();const t=$('radar-tk').value.trim().toUpperCase();if(!t)return;
     const b=e.submitter||$('radar-add').querySelector('[data-acao="adicionar"]');b.disabled=true;rmsg(`Buscando ${t}…`);

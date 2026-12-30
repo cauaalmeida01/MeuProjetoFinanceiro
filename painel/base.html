@@ -54,6 +54,25 @@
 
 <main class="wrap">
 <section class="saude" id="saude" aria-label="Saúde dos dados" hidden></section>
+<section class="panel ask so-local" id="ask-sec" aria-labelledby="ask-t">
+  <div class="ask-head">
+    <h2 id="ask-t">Pergunte sobre suas finanças</h2>
+    <button class="btn" type="button" id="ask-nova" hidden>Nova conversa</button>
+  </div>
+  <div class="ask-out" id="ask-out" aria-live="polite"></div>
+  <form class="ask-form" id="ask-form" autocomplete="off">
+    <input id="ask-q" type="text" maxlength="500" enterkeyhint="send" aria-label="Sua pergunta"
+           placeholder="Ex.: quanto gastei com delivery em dezembro, e isso é normal?">
+    <button class="btn pri" type="submit" id="ask-btn">Perguntar</button>
+  </form>
+  <div class="ask-sug" id="ask-sug">
+    <button type="button" class="chip">Quanto sobrou este mês?</button>
+    <button type="button" class="chip">Onde mais gastei nos últimos 30 dias?</button>
+    <button type="button" class="chip">Quanto a carteira rendeu em 6 meses contra o CDI?</button>
+    <button type="button" class="chip">Em quanto tempo junto R$ 20 mil aportando R$ 500 por mês?</button>
+  </div>
+  <p class="note ask-note">Quem responde é o Claude, usando só as consultas de leitura do painel: sem acesso a arquivos, comandos ou internet, e sem mexer em nada. Usa o seu plano do Claude e leva de alguns segundos a meio minuto. Não é recomendação de investimento.</p>
+</section>
 <div id="tab-geral" role="tabpanel">
   <section class="kpis" id="kpis" aria-label="Resumo do período"></section>
   <section class="conc" id="conc" aria-label="Da sobra ao saldo do Inter" hidden></section>

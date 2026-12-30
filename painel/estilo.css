@@ -317,3 +317,29 @@ table.ativos td{vertical-align:middle}
 .pat-stats .st b.pos,.pat-stats .st b.neg{font-weight:600}
 .pat-c.chart{height:320px}
 @media (max-width:520px){.pat-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pat-stats .st span:last-child{font-size:.72rem}.pat-stats .st b{font-size:1rem}.pat-c.chart{height:250px}.pat-per button{padding:6px 8px;font-size:.8rem}.pat-val b{font-size:1.5rem}}
+
+/* pergunte sobre suas finanças (Claude + MCP do painel; só com o servidor do Mac) */
+.ask{margin-bottom:22px}
+.ask-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+.ask-head h2{margin:0}
+.ask-form{display:flex;gap:8px}
+.ask-form input{flex:1;min-width:0;font:inherit;font-size:.95rem;padding:10px 16px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink)}
+.ask-form input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.ask-form .btn{font-size:.88rem;padding:8px 18px;font-weight:600}
+.ask-form .btn:disabled{opacity:.5;cursor:wait}
+.ask-sug{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ask-sug[hidden]{display:none}
+.ask-out{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;max-height:min(520px,62vh);overflow-y:auto}
+.ask-out>*{min-width:0;overflow-wrap:anywhere}
+.ask-out:not(:empty){margin-bottom:12px}
+.ask-q{justify-self:end;max-width:85%;background:var(--accent-soft);color:var(--ink);padding:8px 14px;border-radius:14px 14px 4px 14px;font-size:.92rem}
+.ask-r{background:var(--surface-2);border-radius:14px 14px 14px 4px;max-width:100%}
+.ask-r.md{padding:10px 16px}
+.ask-r.md>:first-child{margin-top:0}.ask-r.md>:last-child{margin-bottom:0}
+.ask-r.erro{color:var(--out)}
+.ask-esp{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:.88rem;padding:10px 16px}
+.ask-esp i{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:ask-p 1s ease-in-out infinite}
+@keyframes ask-p{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.ask-esp i{animation:none}}
+.ask-note{margin-top:10px}
+@media (max-width:520px){.ask-form .btn{padding:8px 12px}.ask-sug .chip{white-space:normal;text-align:left}}
